@@ -1,0 +1,17 @@
+node_modules
+dist
+coverage
+logs
+uploads
+.git
+.github
+.env
+!.env.example
+*.md
+.vscode
+.idea
+Dockerfile
+docker-compose.yml
+.dockerignore
+tests
+**/*.test.ts

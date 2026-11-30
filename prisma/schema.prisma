@@ -1,0 +1,1653 @@
+// Access-control platform schema (v2 redesign).
+//
+// Design rule: SOFT-DELETE IDENTITY, HARD-DELETE CONFIGURATION.
+//   • deleted_at kept on: User, OrganizationMember, Organization, Session, File
+//   • hard-deleted (no deleted_at): Role, RolePermission, Permission, Policy —
+//     killing the soft-delete × unique-index class of bug and the "deleted row still grants
+//     permission" hazard in the guard.
+// ABAC is RBAC (role → permission
+// codes) + branch scope + a stored Policy layer evaluated by the access library.
+// # native = build host; debian = oven/bun runtime; musl = optional alpine builds
+
+generator client {
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  binaryTargets   = ["native", "debian-openssl-3.0.x", "linux-musl-openssl-3.0.x"]
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  // pg_trgm backs every `@@index(..., type: Gin, ops: gin_trgm_ops)` below. Those are
+  // what make the `contains` + `mode: "insensitive"` list filters (which compile to
+  // `ILIKE '%q%'`) indexable — a btree cannot serve a leading-wildcard match.
+  extensions = [pg_trgm]
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────────────
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+// An organization's ACCESS lifecycle. It is a deliberate staff decision, not something derived
+// from any other state: SUSPENDED cuts an organization off (abuse, non-payment handled
+// out of band), ARCHIVED schedules it for purge.
+enum OrganizationStatus {
+  ACTIVE
+  SUSPENDED
+  ARCHIVED // scheduled for purge — see Organization.deletion_scheduled_at
+}
+
+/// Per-ORG access state for a membership, distinct from the platform-wide `UserStatus`.
+/// The two are separate axes and BOTH must be ACTIVE for access: `User.status` is the
+/// person (staff banning them everywhere), `OrganizationMember.status` is this one org.
+/// Without the split, deactivating a member of Org A locks them out of Org B — an
+/// org-scoped route writing a global column.
+///
+/// PENDING is deliberately absent: it is DERIVED from `accepted_at == null`, never
+/// stored, so an accepted invite can't contradict a PENDING status.
+enum MemberStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum PolicyEffect {
+  ALLOW
+  DENY
+}
+
+/// Who caused an audited change. SYSTEM covers scheduled jobs and cascades that no
+/// human triggered — without it those rows read as "nobody", which is indistinguishable
+/// from a bug in the recorder.
+enum AuditActorType {
+  USER // an org member acting in the portal
+  STAFF // platform staff acting across orgs (mirrors AuditLog.is_staff_action)
+  SYSTEM // cron, migration, cascade
+  API_KEY // an integration
+  GUEST // an unauthenticated visitor (no account)
+}
+
+/// What was done. Deliberately coarse: the *entity* lives in `entity_type`, so
+/// `UPDATE` + `org_currency` says everything `currency.update` said, and the pair
+/// stays filterable without parsing strings.
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  RESTORE // an undo performed from the Activity screen
+  ARCHIVE
+  LOGIN
+  LOGOUT
+  LOGIN_FAILED
+  PERMISSION_GRANT
+  PERMISSION_REVOKE
+  VOID
+  /// Abandoned before it was fulfilled — distinct from VOID, which reverses something that
+  /// had already been completed.
+  CANCEL
+  REFUND
+  EXPORT
+  IMPORT
+  SETTING_CHANGE
+}
+
+/// How much a change deserves attention. Drives the "worth a look" tile and the
+/// alert rules — an owner glancing once a week needs the one CRITICAL row, not all 128.
+enum AuditSeverity {
+  INFO
+  NOTICE
+  WARNING
+  CRITICAL
+}
+
+// ─── Platform Core: Auth & Identity ──────────────────────────────────────────
+
+model User {
+  id                        BigInt               @id @default(autoincrement())
+  // OPTIONAL since 20260924: staff without an email sign in with `username` instead. The
+  // `user_has_sign_in_id` CHECK (raw SQL in that migration) keeps at least one of the two.
+  // Normalized lowercase in the service layer. No email ⇒ no self-service password reset —
+  // the reset link is the only thing that needs an inbox.
+  email                     String?              @unique
+  // Sign-in ID. Globally unique (one "username or email" box on every app, no shop code),
+  // lowercase `a-z 0-9 . _ -`, 3–32 chars, never contains "@" — which is what lets a
+  // sign-in ID be classified without ambiguity. Kernel: common/validation/username.ts; the
+  // `user_username_format` CHECK is the backstop for a write that skipped it.
+  username                  String?              @unique @db.VarChar(32)
+  password_hash             String? // null until an invite is accepted / password set
+  // Set when an ADMIN chose the password (staff create / set-password / console temp
+  // password). The apps show a "choose a new password" gate until the person sets their own;
+  // every self-chosen password write clears it. A UI gate by design, not an API block.
+  must_change_password      Boolean              @default(false)
+  name                      String?
+  avatar_url                String?
+  phone                     String?
+  bio                       String?
+  status                    UserStatus           @default(ACTIVE)
+  email_verified_at         DateTime?
+  // Staged self-service email change. The new address is held here with an opaque token
+  // HASH + 24h expiry until the new inbox proves it can receive mail; only then does it
+  // move to `email`. See me.service.ts (requestEmailChange / verifyEmailChange).
+  pending_email             String?
+  pending_email_token_hash  String?
+  pending_email_expires_at  DateTime?
+  // Single-use password reset grant, same shape as the staged email change above and the
+  // invite grant on OrganizationMember: only the HASH is stored, the raw token exists
+  // solely in the emailed link. ONE live grant per user — issuing a new one overwrites
+  // (and so kills) any outstanding link, and this single slot is deliberately shared by
+  // the admin-issued (/users/:id/send-password-reset) and self-service (/auth/forgot-
+  // password) flows. Consuming it NULLs the hash, which is what makes a link single-use.
+  password_reset_token_hash String?
+  password_reset_expires_at DateTime?
+  last_login_at             DateTime?
+  /// Personal preferences (UI language, date format …) as JSON — moved here from the removed
+  /// `setting` table (key `me.preferences:<id>`). Read by /me and the mail locale resolver.
+  preferences               Json?
+  mfa_enabled               Boolean              @default(false)
+  // TOTP two-factor auth. `mfa_secret` is the AES-256-GCM sealed base32 seed (see
+  // secret-box.ts) — set at enrollment, kept until 2FA is disabled. `mfa_verified_at`
+  // is stamped when the seed is first confirmed with a valid code (which also flips
+  // `mfa_enabled`); `mfa_last_used_at` tracks the most recent successful code use.
+  mfa_secret                String?
+  mfa_verified_at           DateTime?
+  mfa_last_used_at          DateTime?
+  is_platform_staff         Boolean              @default(false)
+  platform_staff_role       String? // owner | operator | finance | support (null when not staff)
+  created_at                DateTime             @default(now())
+  updated_at                DateTime             @default(now()) @updatedAt
+  deleted_at                DateTime?
+  sessions                  Session[]
+  organization_members      OrganizationMember[]
+  files_uploaded            File[]               @relation("FileUploader")
+  invitations_sent          OrganizationMember[] @relation("InvitedBy")
+  mfa_recovery_codes        MfaRecoveryCode[]
+  webauthn_credentials      WebAuthnCredential[]
+
+  @@index([is_platform_staff])
+  // Verify a staged email change by its opaque token hash (me.security).
+  @@index([pending_email_token_hash])
+  // Resolve a password reset grant by its opaque token hash (auth.resetPassword).
+  @@index([password_reset_token_hash])
+  // ILIKE search on the staff/member pickers.
+  @@index([name(ops: raw("gin_trgm_ops")), email(ops: raw("gin_trgm_ops")), username(ops: raw("gin_trgm_ops"))], type: Gin)
+  @@map("user")
+}
+
+model MfaRecoveryCode {
+  id         BigInt    @id @default(autoincrement())
+  user_id    BigInt
+  code_hash  String
+  used_at    DateTime?
+  created_at DateTime  @default(now())
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@map("mfa_recovery_code")
+}
+
+model WebAuthnCredential {
+  id BigInt @id @default(autoincrement())
+
+  user_id       BigInt
+  /// The authenticator's credential ID, base64url. Globally unique: it is what an
+  /// assertion arrives keyed by, so two rows sharing one would make sign-in ambiguous.
+  credential_id String   @unique
+  /// COSE public key, base64url.
+  public_key    String
+  /// Signature counter, for clone detection. Many platform authenticators (iCloud
+  /// Keychain, Windows Hello) always report 0 — see webauthn.service.ts, which only
+  /// treats a REGRESSION as a clone when the stored value is already above zero.
+  counter       Int      @default(0)
+  /// How the browser said it can reach this authenticator ('internal', 'hybrid', …).
+  /// Passed back in `allowCredentials` so the OS prompts for the right thing.
+  transports    String[] @default([])
+  /// User-facing label ("MacBook Pro · Chrome"), defaulted from the enrolling request.
+  device_name   String   @db.VarChar(64)
+  /// Whether the credential is synced to a passkey provider rather than bound to this
+  /// one device. Shown in the UI: losing the device does not lose a backed-up passkey.
+  backed_up     Boolean  @default(false)
+
+  created_at   DateTime  @default(now())
+  last_used_at DateTime?
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@map("webauthn_credential")
+}
+
+model WebAuthnChallenge {
+  id BigInt @id @default(autoincrement())
+
+  /// SHA-256 of the challenge. Unique so a challenge can be consumed exactly once —
+  /// the single-row delete IS the replay defence.
+  challenge_hash String   @unique
+  /// REGISTRATION | AUTHENTICATION. Checked on consume so a challenge minted for
+  /// enrolment can never be redeemed as a sign-in.
+  purpose        String   @db.VarChar(16)
+  /// Who the ceremony is for. Set for registration; NULL for a discoverable-credential
+  /// sign-in, where the authenticator itself names the user.
+  user_id        BigInt?
+  expires_at     DateTime
+  created_at     DateTime @default(now())
+
+  @@index([expires_at])
+  @@map("webauthn_challenge")
+}
+
+model Session {
+  id                 BigInt    @id @default(autoincrement())
+  user_id            BigInt
+  organization_id    BigInt? // current org when session created (null before onboarding)
+  refresh_token_hash String? // sha256 of the issued refresh token (rotation/binding)
+  expires_at         DateTime?
+  revoked_at         DateTime?
+  revoked_reason     String?   @db.VarChar(32) // USER | USER_OTHERS | PASSWORD_CHANGE | EMAIL_CHANGE | LOGOUT | LOGOUT_ALL | ADMIN
+  device_info        String? // human label ("Chrome 141 on macOS 15") — precomputed for lists
+  ip_address         String?
+  user_agent         String?
+  device_fingerprint String? // sha256(ua + stable client hints), truncated — same-device correlation
+  is_suspicious      Boolean   @default(false)
+  last_active_at     DateTime?
+
+  // ── Device / software, parsed from the User-Agent + Sec-CH-UA-* client hints ──
+  browser_name    String? @db.VarChar(48)
+  browser_version String? @db.VarChar(32)
+  os_name         String? @db.VarChar(48)
+  os_version      String? @db.VarChar(32)
+  engine_name     String? @db.VarChar(32)
+  device_type     String? @db.VarChar(16) // desktop | mobile | tablet | tv | bot | unknown
+  device_model    String? @db.VarChar(64) // "iPhone", "Pixel 8" — client hints / UA only
+
+  // ── Network ──────────────────────────────────────────────────────────────────
+  ip_version   String? @db.VarChar(8) // IPV4 | IPV6
+  network_type String? @db.VarChar(16) // LOOPBACK | PRIVATE | PUBLIC
+  country_code String? @db.VarChar(2) // from the edge proxy's geo headers, when present
+  region       String? @db.VarChar(96)
+  city         String? @db.VarChar(96)
+
+  // ── Where the session travelled to after sign-in (touched on activity) ────────
+  last_ip_address String?
+  last_user_agent String?
+
+  // ── How this session came to exist ───────────────────────────────────────────
+  login_method String? @db.VarChar(24) // PASSWORD | MFA_TOTP | RECOVERY_CODE | INVITE | REGISTER | PLATFORM
+
+  // ── Self-reported by the SPA (untrusted, best-effort) ────────────────────────
+  client_app     String? @db.VarChar(48) // nafri-portal, plus the legacy hankha-* ids still on older rows
+  client_version String? @db.VarChar(32)
+  client_locale  String? @db.VarChar(16)
+  client_tz      String? @db.VarChar(64)
+  client_screen  String? @db.VarChar(24) // "1920x1080@2x"
+  client_info    Json? // full payload: platform, cores, memory, touch, PWA mode…
+
+  created_at DateTime  @default(now())
+  updated_at DateTime  @default(now()) @updatedAt
+  deleted_at DateTime?
+
+  user         User          @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  organization Organization? @relation(fields: [organization_id], references: [id], onDelete: SetNull)
+
+  @@index([user_id])
+  @@index([organization_id])
+  @@index([refresh_token_hash])
+  @@index([ip_address])
+  @@index([device_fingerprint])
+  // The sessions list: "mine, newest first", active-only or all.
+  @@index([user_id, revoked_at, created_at])
+  @@map("session")
+}
+
+// ─── Platform Core: Organizations & Tenancy ──────────────────────────────────
+
+model Organization {
+  id                  BigInt  @id @default(autoincrement())
+  name                String
+  slug                String  @unique
+  logo_url            String?
+  brand_color         String?
+  timezone            String  @default("UTC")
+  locale              String  @default("en-US") @db.VarChar(10)
+  /// The language this tenant AUTHORS its catalog in — the base a translation falls back to
+  /// when a locale was left blank. DISTINCT from `locale` above, which is the display default
+  /// and is validated as loose BCP-47 (`organization.schema.ts:90-95` accepts `fr-CA`); this
+  /// one is constrained to `CONTENT_LOCALES` and is always a bare tag.
+  ///
+  /// The base value itself lives in the entity's OWN column (e.g. `name`), never in
+  /// `entity_translation` — that is what lets every pre-existing reader, index and sort keep
+  /// working untouched. This column only says which language that column is written in.
+  content_base_locale String  @default("lo") @db.VarChar(8)
+  currency_code       String  @default("USD") @db.VarChar(3)
+  vat_rate_bps        Int     @default(0)
+  prices_include_vat  Boolean @default(true)
+
+  business_legal_name String?
+  vat_id              String?
+  billing_email       String?
+  support_tier        String?
+  /// Postal address of the organization itself, for documents addressed to it. Free text, one
+  /// field: it is reproduced verbatim, never parsed or geocoded, and Lao addresses do not
+  /// decompose into the street/city/postcode shape a split would impose.
+  ///
+  /// Distinct from `Branch.address` — that is where a branch physically is; this is where the
+  /// organization receives mail.
+  billing_address     String?
+
+  // Access lifecycle. `status` is the gate every org-scoped request checks (see
+  // OrganizationService.loadContext); the status_changed_* triple answers "what is true
+  // now" cheaply for the staff list, while AuditLog carries the history. One triple
+  // rather than per-status columns (suspended_at, archived_by, …) — those multiply, go
+  // stale, and let contradictions exist (a suspended_at on an ACTIVE org).
+  status               OrganizationStatus @default(ACTIVE)
+  status_reason        String?
+  status_changed_at    DateTime?
+  status_changed_by_id BigInt? // staff user id; scalar by convention, no relation
+
+  // Set when status → ARCHIVED: the purge is due after this instant. Restoring clears it.
+  deletion_scheduled_at DateTime?
+  settings              Json?     @default("{}")
+
+  created_at DateTime  @default(now())
+  updated_at DateTime  @default(now()) @updatedAt
+  deleted_at DateTime?
+
+  sessions Session[]
+  members  OrganizationMember[]
+  roles    Role[]
+  policies Policy[]
+  files    File[]
+
+  @@index([deletion_scheduled_at])
+  // Composite: the selective staff queries are "ARCHIVED ordered by created_at" (Trash)
+  // and "SUSPENDED" — the default list is a `status <> ARCHIVED` negation that won't use
+  // an index well anyway, and created_at leads its sort.
+  @@index([status, created_at])
+  @@index([name(ops: raw("gin_trgm_ops")), slug(ops: raw("gin_trgm_ops"))], type: Gin)
+  @@map("organization")
+}
+
+model OrganizationMember {
+  id                    BigInt    @id @default(autoincrement())
+  user_id               BigInt
+  organization_id       BigInt
+  role_id               BigInt?
+  is_owner              Boolean   @default(false)
+  invited_at            DateTime  @default(now())
+  invited_by_id         BigInt?
+  invitation_expires_at DateTime?
+  invitation_token_hash String?
+  accepted_at           DateTime? // null = pending invite (derived status PENDING)
+  last_active_at        DateTime?
+  staff_id              String?
+  staff_title           String?
+  staff_note            String?
+  barcode               String?
+  // Staff badge (scan credential). Never wired to any unauthenticated resolver: tenancy must
+  // not be DERIVED from a token a bearer could present, so this column is only ever read
+  // behind authGuard.
+  badge_token           String?   @unique
+  badge_expiry_mode     String    @default("NONE") // NONE | EXPIRE_AT
+  badge_expires_at      DateTime?
+  badge_generated_at    DateTime?
+
+  // Org-scoped access gate, checked alongside Organization.status and User.status in
+  // OrganizationService.loadContext. See the MemberStatus doc for why PENDING isn't here.
+  status        MemberStatus @default(ACTIVE)
+  status_reason String?
+
+  created_at DateTime  @default(now())
+  updated_at DateTime  @default(now()) @updatedAt
+  deleted_at DateTime?
+
+  user         User         @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organization_id], references: [id], onDelete: Cascade)
+  role         Role?        @relation(fields: [role_id], references: [id], onDelete: Restrict)
+  invited_by   User?        @relation("InvitedBy", fields: [invited_by_id], references: [id], onDelete: SetNull)
+
+  @@unique([user_id, organization_id])
+  // NOT partial on deleted_at, matching every other barcode unique in this schema (see
+  // common/barcode/barcode-generate.ts) — a soft-deleted member still owns its code, and reusing it
+  // is a resolveTrashedConflict, not a silent free-for-all.
+  @@unique([organization_id, barcode])
+  @@index([organization_id, role_id])
+  @@index([organization_id, status])
+  // FK-side indexes: Postgres never auto-indexes a foreign key, so the ON DELETE
+  // Restrict/SetNull checks on these three were sequential scans.
+  @@index([role_id])
+  @@index([invited_by_id])
+  @@index([invitation_token_hash])
+  @@index([accepted_at])
+  @@map("organization_member")
+}
+
+// ─── Platform Core: Roles & Permissions (hard-delete) ────────────────────────
+
+model Permission {
+  id          BigInt  @id @default(autoincrement())
+  code        String  @unique // e.g. platform.roles.manage, example.view
+  module      String
+  description String?
+
+  created_at DateTime  @default(now())
+  updated_at DateTime  @default(now()) @updatedAt
+  deleted_at DateTime?
+
+  role_permissions RolePermission[]
+
+  @@map("permission")
+}
+
+model Role {
+  // organization_id null = global system role; set = custom role owned by that org.
+  id              BigInt  @id @default(autoincrement())
+  organization_id BigInt?
+  name            String
+  description     String?
+  is_system       Boolean @default(false)
+  // Custom roles can be retired without deletion: an inactive role is kept for
+  // history but treated as unassignable. System roles are always active.
+  is_active       Boolean @default(true)
+
+  created_at DateTime  @default(now())
+  updated_at DateTime  @default(now()) @updatedAt
+  deleted_at DateTime?
+  deleted_by BigInt? // null for rows deleted before Trash shipped
+
+  permissions  RolePermission[]
+  members      OrganizationMember[]
+  policies     Policy[]
+  organization Organization?        @relation(fields: [organization_id], references: [id], onDelete: Cascade)
+
+  @@unique([organization_id, name])
+  @@index([organization_id, deleted_at])
+  @@map("role")
+}
+
+model RolePermission {
+  role_id       BigInt
+  permission_id BigInt
+
+  created_at DateTime  @default(now())
+  updated_at DateTime  @default(now()) @updatedAt
+  deleted_at DateTime?
+
+  role       Role       @relation(fields: [role_id], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permission_id], references: [id], onDelete: Cascade)
+
+  @@id([role_id, permission_id])
+  @@index([permission_id])
+  @@map("role_permission")
+}
+
+// ─── ABAC: Stored policy layer ───────────────────────────────────────────────
+
+/// Attribute-based rules layered on top of RBAC permission codes. Evaluated by the
+/// access library's can() seam AFTER the code check, DENY-wins. `conditions` is a
+/// small JSON matcher over { principal, resource } (see src/access/policy.ts).
+model Policy {
+  id              BigInt       @id @default(autoincrement())
+  organization_id BigInt
+  role_id         BigInt? // null = applies to every member; set = only when acting under this role
+  effect          PolicyEffect
+  action          String // read | create | update | delete | manage | *
+  subject         String // Branch | Role | User | Policy | *
+  conditions      Json? // null = unconditional
+  description     String?
+
+  created_at DateTime  @default(now())
+  updated_at DateTime  @default(now()) @updatedAt
+  deleted_at DateTime?
+
+  organization Organization @relation(fields: [organization_id], references: [id], onDelete: Cascade)
+  role         Role?        @relation(fields: [role_id], references: [id], onDelete: Cascade)
+
+  @@index([organization_id, subject, action])
+  @@index([role_id])
+  @@map("policy")
+}
+
+// ─── Platform Core: Files (soft-delete) ──────────────────────────────────────
+
+model File {
+  id              BigInt  @id @default(autoincrement())
+  organization_id BigInt?
+  bucket          String?
+  key             String? // storage key (S3 key or local relative path)
+  filename        String?
+  content_type    String?
+  size_bytes      Int?
+  uploaded_by_id  BigInt?
+
+  created_at DateTime  @default(now())
+  updated_at DateTime  @default(now()) @updatedAt
+  deleted_at DateTime?
+
+  organization Organization? @relation(fields: [organization_id], references: [id], onDelete: Cascade)
+  uploaded_by  User?         @relation("FileUploader", fields: [uploaded_by_id], references: [id], onDelete: SetNull)
+
+  @@index([organization_id])
+  @@index([uploaded_by_id])
+  @@index([bucket, key])
+  @@map("file")
+}
+
+// ─── In-app notifications ────────────────────────────────────────────────────
+
+model Notification {
+  id              BigInt    @id @default(autoincrement())
+  user_id         BigInt?
+  organization_id BigInt?
+  type            String?
+  channel         String    @default("IN_APP")
+  title           String?
+  body            String?
+  link            String?
+  read_at         DateTime?
+  delivered_at    DateTime?
+  failure_reason  String?
+
+  created_at DateTime  @default(now())
+  updated_at DateTime  @default(now()) @updatedAt
+  deleted_at DateTime?
+
+  @@index([user_id, read_at, created_at])
+  @@index([organization_id, type])
+  @@map("notification")
+}
+
+model NotificationPreference {
+  id              BigInt  @id @default(autoincrement())
+  user_id         BigInt?
+  organization_id BigInt?
+  type            String?
+  channel         String?
+  enabled         Boolean @default(true)
+
+  created_at DateTime  @default(now())
+  updated_at DateTime  @default(now()) @updatedAt
+  deleted_at DateTime?
+
+  @@unique([user_id, organization_id, type, channel])
+  @@map("notification_preference")
+}
+
+// ─── Audit trail ─────────────────────────────────────────────────────────────
+
+/// The org-wide change history behind `/api/v1/system/activity`.
+///
+/// APPEND-ONLY. There is deliberately no `updated_at` and no `deleted_at`: a history
+/// someone can quietly edit or soft-delete answers none of the questions it exists to
+/// answer. Rows leave only by the retention purge, which hard-deletes by `created_at`.
+///
+/// The actor is SNAPSHOTTED (`actor_name`/`actor_email`/`actor_role`) rather than joined.
+/// `actor_user_id` is intentionally not a foreign key — the same reason `entity_id` isn't
+/// one — so deleting a user can never delete, block, or blank out the record of what they
+/// did. The snapshot is also what the row *meant at the time*: a since-promoted analyst
+/// should still read as "Analyst" on last year's entry.
+model AuditLog {
+  id              BigInt  @id @default(autoincrement())
+  organization_id BigInt?
+  branch_id       BigInt? // which branch the change belongs to; drives branch scope on read
+
+  // ── Who (snapshot, no FK — see the note above) ──────────────────────────────
+  actor_type      AuditActorType @default(USER)
+  actor_user_id   BigInt?
+  actor_name      String?
+  actor_email     String?
+  actor_role      String? // role name as it was at the time, not a role_id
+  session_id      BigInt? // the Session this happened in, for "what else did they do"
+  is_staff_action Boolean        @default(false)
+
+  // ── What ────────────────────────────────────────────────────────────────────
+  action       AuditAction
+  severity     AuditSeverity @default(INFO)
+  entity_type  String // registry key, e.g. "org_currency"
+  entity_id    String? // polymorphic across entity types, so String not BigInt
+  entity_label String? // "Thai Baht" as it read at the time — survives rename + delete
+
+  /// i18n key + params rather than a baked sentence: the portal ships 5 languages and
+  /// Lao word order differs, so an English string written here could never be translated.
+  summary_key    String?
+  summary_params Json?
+
+  /// The field-level diff — `[{ field, from, to }]`, already redacted. This is what the
+  /// UI renders; `old_value`/`new_value` are the optional full snapshots behind it.
+  changes   Json?
+  old_value Json?
+  new_value Json?
+
+  /// Whether the Activity screen may offer "change it back". Only ever true for an
+  /// UPDATE whose every changed field is safely re-appliable through the owning service.
+  is_reversible Boolean @default(false)
+
+  // ── Request context ─────────────────────────────────────────────────────────
+  request_id    String? // correlation id (X-Request-Id / randomUUID), NOT an entity FK
+  ip            String?
+  user_agent    String?
+  http_method   String?
+  endpoint_path String?
+  status_code   Int?
+  duration_ms   Int?
+
+  // ── Device. browser/os/engine/model are DERIVED from `user_agent` on read (see
+  //    `common/utils/device-view.ts`), so they are deliberately NOT stored. These two are,
+  //    because they need the Sec-CH-UA client hints, which the UA string alone lacks and
+  //    which are gone by the time anyone reads the row back.
+  device_label String? @db.VarChar(96) // "Chrome 141 on macOS 15"
+  device_type  String? @db.VarChar(16) // desktop | mobile | tablet | tv | bot | unknown
+
+  // ── Geo. Only ever what the edge proxy already resolved (CF-IPCountry / X-Geo-*). We
+  //    never run a lookup of our own, and never store anything finer than a city.
+  country_code String? @db.VarChar(2)
+  region       String? @db.VarChar(96)
+  city         String? @db.VarChar(96)
+
+  // ── Self-reported by the SPA (`X-Client-App`) — helpful, not trusted.
+  client_app     String? @db.VarChar(48)
+  client_version String? @db.VarChar(32)
+
+  created_at DateTime @default(now())
+
+  @@index([organization_id, created_at])
+  @@index([organization_id, action, created_at])
+  @@index([organization_id, actor_user_id, created_at])
+  @@index([organization_id, branch_id, created_at])
+  @@index([organization_id, severity, created_at])
+  // The per-record History drawer: "every change to THIS currency, newest first".
+  @@index([organization_id, entity_type, entity_id, created_at])
+  @@index([entity_type, entity_id])
+  @@index([is_staff_action, created_at])
+  // "Everything else that happened in this sign-in" — org-scoped and newest-first, like
+  // every other read of this table.
+  @@index([organization_id, session_id, created_at])
+  @@map("audit_log")
+}
+
+// ─── API keys ────────────────────────────────────────────────────────────────
+
+model ApiKey {
+  id              BigInt    @id @default(autoincrement())
+  organization_id BigInt?
+  user_id         BigInt?
+  name            String?
+  key_prefix      String?
+  key_hash        String?
+  scopes          Json      @default("[]")
+  last_used_at    DateTime?
+  last_used_ip    String?
+  expires_at      DateTime?
+  revoked_at      DateTime?
+
+  created_at DateTime  @default(now())
+  updated_at DateTime  @default(now()) @updatedAt
+  deleted_at DateTime?
+
+  @@unique([organization_id, name])
+  @@index([user_id])
+  @@index([key_prefix])
+  @@index([revoked_at])
+  @@map("api_key")
+}
+
+// ─── Usage metering (storage / email / API) ──────────────────────────────────
+
+// ─── Notify stack (outbox, attempts, platform delivery config) ───────────────
+
+/// The durable record that a message was MEANT to be sent.
+///
+/// Written in the same transaction as the business change that caused it, which is the
+/// whole point: an invite row and its email either both exist or neither does. Redis is
+/// only the timing wheel — Postgres owns state, and losing Redis costs redelivery and
+/// nothing else.
+///
+/// `payload` is CIPHERTEXT, not JSON anyone can read. A password-reset body contains a live
+/// reset URL, and this table is kept for 95 days, included in every backup, and readable by
+/// anyone operating notify-console — so a plaintext payload column would make a database
+/// read grant an account-takeover primitive. The workers hold the key; nothing else does.
+model NotificationOutbox {
+  id              BigInt  @id @default(autoincrement())
+  /// UUID. Doubles as the BullMQ job id, the Redis dedupe key and the UsageEvent
+  /// dedupe_key — one natural key across all four, so a retry cannot double-send or
+  /// double-bill.
+  message_id      String  @unique @db.Uuid
+  /// EMAIL | WHATSAPP.
+  channel         String  @db.VarChar(16)
+  /// The template id, e.g. `password-reset`. Outside the ciphertext so the outbox browser
+  /// and metrics can group by it without holding the decryption key.
+  type            String  @db.VarChar(64)
+  /// AES-256-GCM sealed `{ v, iv, tag, data }`. See the model docblock.
+  ///
+  /// Nullable because the 95-day sweep nulls it in place rather than deleting the row —
+  /// the secret expires on its old schedule while the send history outlives it. A null
+  /// payload with a `payload_purged_at` is a purged message, not a broken one.
+  payload         Json?
+  /// PENDING -> PUBLISHED -> SENT | FAILED. PENDING is the relay's work queue.
+  status          String  @default("PENDING") @db.VarChar(16)
+  /// Provider attempts, reported back by the worker. Not the relay's publish count.
+  attempts        Int     @default(0)
+  last_error      String? @db.VarChar(1000)
+  /// Null is meaningful: unattributed mail is deliberately not metered, because billing a
+  /// password reset to whichever org that person happens to belong to puts usage on an org
+  /// that did not cause it.
+  organization_id BigInt?
+  user_id         BigInt?
+  /// The originating HTTP request, so one action can be traced across backend, queue and
+  /// worker. Nothing else in this codebase propagates a request id outbound.
+  request_id      String? @db.VarChar(64)
+  /// Resolved HERE, at publish time, because resolution reads `setting`, `organization` and
+  /// `organization_member` — three Prisma tables the workers deliberately cannot reach.
+  /// Stored as a column rather than inside the sealed payload so the relay can rebuild an
+  /// envelope without ever holding the decryption key.
+  locale          String  @default("en") @db.VarChar(8)
+  /// The reader's own clock, for the expiry line. Same reasoning as `locale`.
+  time_zone       String? @db.VarChar(64)
+
+  // ── The clear projection ───────────────────────────────────────────────────────────
+  //
+  // Everything below is denormalized OUT of the seal (or reported back by the worker) so
+  // the send history can be listed, searched and filtered without the decryption key. The
+  // line these columns must not cross is the one the model docblock draws: an address is
+  // an identifier, a reset URL is a credential. Identifiers may live here; the four *Url
+  // fields never do, and `notify-history.redact.ts` keeps them out of the API too.
+
+  /// The sealed `to`, projected in the clear at publish time. Without it "did we email
+  /// this customer?" is unanswerable, because the address exists nowhere else in the row.
+  /// `invoice` and `generic` take an array — this is the first, `recipient_count` the rest.
+  recipient            String?   @db.VarChar(320)
+  recipient_count      Int       @default(1)
+  /// The From the transport actually used. Producer-side unknown: it is worker config,
+  /// so it arrives on the result envelope rather than at publish time.
+  sender               String?   @db.VarChar(320)
+  /// The RENDERED subject, reported by the worker. Known at publish time only for
+  /// `generic`, which carries its own. Null for WHATSAPP, which has no subject.
+  subject              String?   @db.VarChar(500)
+  /// Which transport accepted it: smtp | ses | console | open-wa.
+  provider             String?   @db.VarChar(32)
+  /// The provider's own id — the join key to an SES bounce report, and the single most
+  /// useful field a support agent can paste into someone else's console.
+  provider_message_id  String?   @db.VarChar(255)
+  duration_ms          Int?
+  /// Distinct from `completed_at`, which is also set on failure. "When did this send?"
+  /// and "when did we stop trying?" are different questions.
+  sent_at              DateTime?
+  /// The worker's own classification. A permanent failure is a bad address; a transient
+  /// one is a broken SMTP host, and conflating them wastes a support hour.
+  last_error_permanent Boolean?
+  /// Set when the 95-day sweep nulls `payload`. Non-null means the metadata is genuine
+  /// and the content is gone on purpose — not that the row was written wrong.
+  payload_purged_at    DateTime?
+
+  /// When the relay may publish it. Lets a caller schedule a send without a second system.
+  available_at DateTime  @default(now())
+  published_at DateTime?
+  completed_at DateTime?
+  created_at   DateTime  @default(now())
+  updated_at   DateTime  @updatedAt
+
+  /// The relay's sweep: `status = 'PENDING' AND available_at <= now()`, oldest first.
+  @@index([status, available_at])
+  /// The stuck sweeper, and the outbox browser's default view.
+  @@index([status, published_at])
+  @@index([organization_id, created_at])
+  /// The send history's default view: newest first, with an optional date range. Three
+  /// indexes and not more — this table takes every send the platform makes, so each one
+  /// is paid for on the write path.
+  @@index([created_at])
+  /// The status filter, which is the one every support session starts with.
+  @@index([status, created_at])
+  /// "What did we send to this address?" — the question the clear projection exists for.
+  @@index([recipient])
+  @@map("notification_outbox")
+}
+
+/// One row per delivery outcome a worker reported. The retry history.
+///
+/// ─────────────────────────────────────────────────────────────────────────────────────
+/// WHY A TABLE AND NOT THE COUNTER
+///
+///   `notification_outbox.attempts` is an integer and `last_error` is a single string
+///   that each new outcome overwrites — so "it failed on DNS twice, then the mailbox was
+///   full" collapses to "3". Worse, replay (both notify-console's and this codebase's
+///   own retry route) NULLS `last_error`, so asking why a message failed destroys the
+///   answer. An append-only child table is the only shape where the history survives the
+///   act of acting on it.
+///
+/// NO `@relation`
+///
+///   Matches `notification_outbox` and every column around it: this schema keeps bare id
+///   columns. The join key is `message_id` — the same UUID that is already the BullMQ job
+///   id, the Redis dedupe key and the UsageEvent dedupe key.
+/// ─────────────────────────────────────────────────────────────────────────────────────
+model NotificationAttempt {
+  id                  BigInt   @id @default(autoincrement())
+  /// By value to `notification_outbox.message_id`.
+  message_id          String   @db.Uuid
+  /// 1-based. From the worker when it reports one, else the outbox counter's new value.
+  attempt_no          Int
+  /// SENT | FAILED. Same two values as the contract's outcome — a queue gives us no
+  /// delivery signal, so DELIVERED and BOUNCED are deliberately not invented here.
+  outcome             String   @db.VarChar(16)
+  provider            String?  @db.VarChar(32)
+  provider_message_id String?  @db.VarChar(255)
+  duration_ms         Int?
+  error_code          String?  @db.VarChar(120)
+  error_message       String?  @db.VarChar(1000)
+  error_permanent     Boolean?
+  created_at          DateTime @default(now())
+
+  /// Delivery of results is at-least-once, so the insert must be. With this unique key a
+  /// redelivered result is a `skipDuplicates` no-op instead of a phantom second attempt.
+  @@unique([message_id, attempt_no])
+  @@index([message_id, created_at])
+  @@map("notification_attempt")
+}
+
+/// Platform-wide notification transport configuration — the SMTP account the email worker
+/// authenticates with, and the WhatsApp session the WhatsApp worker drives.
+///
+/// ─────────────────────────────────────────────────────────────────────────────────────
+/// WHY A TABLE AND NOT `setting`
+///
+///   `Setting` is org-scoped and its routes are gated on `platform.settings.manage`, which
+///   goes through `requirePermission` → `ensureAuthContext` → an organization id. Platform
+///   staff in the operations console have no tenant context, so that gate can never pass
+///   for them. This is platform-owned config, so it is a singleton row rather than an
+///   org-scoped setting.
+///
+/// WHO READS IT
+///
+///   Not this server. With `NOTIFY_QUEUE=true` nafri-backend writes outbox rows and sends
+///   nothing — `hankha-email-send` owns the SMTP transport and `hankha-whatsapp-send` owns
+///   the session. Both read this row directly over raw `pg`, the way `hankha-notify-console`
+///   already reads `notification_outbox`, and fall back to their own `.env` when the row is
+///   absent or a column is null. An empty table therefore behaves exactly like today.
+/// ─────────────────────────────────────────────────────────────────────────────────────
+model PlatformNotifyConfig {
+  id        BigInt  @id @default(autoincrement())
+  /// Always `true`. Exists solely to carry the unique index that enforces one row.
+  singleton Boolean @default(true)
+
+  // ── Email ───────────────────────────────────────────────────────────────────
+  /// False makes the whole email block inert: every field falls back to the worker's env,
+  /// which is the rollback for a bad SMTP account without needing to blank six columns.
+  email_enabled          Boolean  @default(false)
+  /// smtp | console. `console` logs the message and delivers nothing.
+  email_provider         String?  @db.VarChar(16)
+  smtp_host              String?  @db.VarChar(255)
+  smtp_port              Int?
+  smtp_secure            Boolean?
+  smtp_user              String?  @db.VarChar(255)
+  /// AES-256-GCM `Sealed` blob `{v,iv,tag,data}` under NOTIFY_PAYLOAD_KEY — the one secret
+  /// already required to be byte-identical in this server and both workers, which is what
+  /// lets a worker open what this server sealed. NEVER returned by the API.
+  ///
+  /// The column is named `*_password_*` on purpose: `audit-redact.ts` blanks fields matching
+  /// password/secret/token/credentials, and a name like `smtp_pass` would match none of them
+  /// and write the ciphertext into every audit row.
+  smtp_password_sealed   Json?
+  smtp_from              String?  @db.VarChar(320)
+  mail_reply_to          String?  @db.VarChar(320)
+  email_brand_name       String?  @db.VarChar(120)
+  /// Domains a COMPOSED test email may be addressed to, on top of platform staff's own
+  /// addresses. Empty — the default — means staff addresses only, which is the strict
+  /// reading and the right one to start from: a composer's body is caller content, so the
+  /// recipient list is the control that stops it becoming a lure sent from our domain.
+  /// Bare, lowercase, no `@`. Matched on the address suffix.
+  test_recipient_domains String[] @default([])
+
+  // ── WhatsApp ────────────────────────────────────────────────────────────────
+  whatsapp_enabled    Boolean @default(false)
+  /// open-wa | console.
+  whatsapp_provider   String? @db.VarChar(16)
+  /// Names the browser profile on disk. Changing it points the worker at a DIFFERENT
+  /// profile, so it needs an explicit session restart and a fresh QR scan — it is not a
+  /// hot reload, and the UI says so.
+  whatsapp_session_id String? @db.VarChar(64)
+
+  /// Bumped on every write. The workers compare it against what they last applied, so a
+  /// transport is rebuilt only when something actually changed.
+  revision Int @default(1)
+
+  updated_by_user_id BigInt?
+
+  created_at DateTime @default(now())
+  updated_at DateTime @default(now()) @updatedAt
+
+  /// One row, enforced by the database.
+  @@unique([singleton])
+  @@map("platform_notify_config")
+}
+
+/// A named WhatsApp destination — the "group id from the database".
+///
+/// Producers name a stable `key` (`new-signup`, `job-failed`) and this table answers with a
+/// JID, so moving a notification to a different group is a row edit rather than a deploy.
+/// Resolution happens PRODUCER-side and the resolved JID travels in the sealed payload's
+/// `to`, exactly as locale is resolved producer-side — which is why this feature needs no
+/// change to the wire contract.
+model PlatformWhatsappDestination {
+  id BigInt @id @default(autoincrement())
+
+  /// Lowercase kebab, e.g. `new-signup`. Unique across the platform because a producer
+  /// names it in code and must get one unambiguous answer.
+  key     String  @unique @db.VarChar(64)
+  label   String  @db.VarChar(120)
+  /// A full WhatsApp JID: `<digits>@g.us` for a group, `<digits>@c.us` for one contact.
+  /// Stored whole rather than as a bare number — `@g.us` ids are not phone numbers and
+  /// normalizing one as if it were is what silently produced unroutable chat ids before.
+  jid     String  @db.VarChar(64)
+  /// Disabled destinations stay listed but refuse to resolve, so switching a notification
+  /// off does not lose the id somebody had to fetch from a phone.
+  enabled Boolean @default(true)
+  note    String? @db.VarChar(500)
+
+  created_at DateTime  @default(now())
+  updated_at DateTime  @default(now()) @updatedAt
+  deleted_at DateTime?
+
+  @@index([enabled])
+  @@map("platform_whatsapp_destination")
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// ລະບົບຕິດຕາມພັນທະ — ກົມກວດກາສິ່ງແວດລ້ອມ   (Obligation tracking system)
+// Domain schema — APPEND to the Boilerplate `schema.prisma` (it reuses
+// generator/datasource, User, Organization, File, Role/Permission, AuditLog,
+// NotificationOutbox from there).
+//
+// House conventions followed: BigInt ids, `organization_id` on every row,
+// created_by/updated_by/deleted_at, money as BigInt (LAK has no minor unit),
+// snake_case columns + @@map, cross-cutting refs (organization_id, *_by, file_id)
+// are bare scalars with no FK — same as the Boilerplate.
+//
+// Decisions taken from the confirmed answers (ຄຳຕອບ ຄຳຖາມສຳຄັນທີ່ສຸດ):
+//   1.1  Business units do NOT log in → no portal account; Company/Project are
+//        records typed by staff.
+//   1.2/1.8  Three departments/roles: TRACKING (ຕິດຕາມພັນທະ), INSPECTION (ກວດກາ),
+//        FINANCE (ການເງິນ). Roles/permissions live in the Boilerplate RBAC tables;
+//        `Department` enum below is only used to route approval steps.
+//   1.3  Approval matrix → ApprovalRequest + ApprovalStep (proposer → reviewer → approver).
+//   2.1  One company → many projects; obligations attach to the PROJECT.
+//   2.2  TIN is the unique key of a company (per organization).
+//   3.1  Obligation types are a configurable table (monthly / periodic: quarterly, yearly).
+//   3.2  Not answered → amount is ENTERED MANUALLY on the schedule; `calc_*` columns
+//        are reserved for auto-calculation later.
+//   3.3  EVERY cycle is reviewed and approved → each generated Obligation starts DRAFT.
+//   3.4  LAK only → currency_code kept as a column (default LAK) but not user-editable.
+//   6.1  Auto close when balance = 0. 1.3 says "close: finance approves" — reconciled as:
+//        the FINANCE verification of the last payment IS the approval; closing then
+//        happens automatically in the same transaction. No separate CLOSE approval.
+//   6.2  Partial payments allowed → PaymentAllocation (one payment ↔ many obligations).
+//   6.3  Not answered → receipt_no is nullable and may be an external (treasury) number.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+// ─── Enums ───────────────────────────────────────────────────────────────────
+
+/// Department that owns a step of work / an approval step (answer 1.2, 1.3).
+enum Department {
+  TRACKING // ຝ່າຍຕິດຕາມພັນທະ
+  INSPECTION // ຝ່າຍກວດກາ
+  FINANCE // ຝ່າຍການເງິນ
+}
+
+enum Sector {
+  ENERGY // capacity in MW
+  MINING // ton / year
+  FACTORY
+  AGRICULTURE // hectare
+  OTHER
+}
+
+enum ProjectStatus {
+  DRAFT // being typed by TRACKING
+  PENDING_REVIEW // submitted, waiting INSPECTION
+  RETURNED // sent back for correction
+  ACTIVE // approved — obligations are generated
+  SUSPENDED
+  CLOSED
+}
+
+enum LicenseType {
+  CA_MOU
+  BUSINESS_LICENSE // ໃບອະນຸຍາດດຳເນີນທຸລະກິດ: issued_date = start, expiry_date = end
+  ECC
+  EIA
+  IEE
+  OTHER
+}
+
+enum Frequency {
+  MONTHLY // ປະຈຳເດືອນ
+  QUARTERLY // ປະຈຳງວດ (ໄຕມາດ)
+  YEARLY // ປະຈຳງວດ (ປີ)
+  ONE_TIME
+}
+
+/// Obligation state machine. Only `transition()` in the service may change it.
+///   DRAFT → REVIEW → NOTIFIED → COLLECTING → ESCALATED
+///   REVIEW → RETURNED → REVIEW
+///   NOTIFIED|COLLECTING|ESCALATED → OBJECTION → (back to previous) | CLOSED
+///   any open state → VERIFYING (payment waiting finance) → CLOSED (balance 0) | back
+///   DRAFT|RETURNED|REVIEW → CANCELLED
+enum ObligationStatus {
+  DRAFT
+  REVIEW
+  RETURNED
+  NOTIFIED // approved + notice issued; due date running
+  COLLECTING // past due, follow-up in progress
+  ESCALATED // ທວງຂັ້ນສູງ approved
+  OBJECTION // objection / waiver request pending
+  VERIFYING // payment recorded, waiting FINANCE
+  CLOSED
+  CANCELLED
+}
+
+enum PaymentChannel {
+  BANK_TRANSFER
+  CASH
+  TAXRIS
+  OTHER
+}
+
+enum PaymentStatus {
+  PENDING_VERIFY
+  NEED_EVIDENCE // finance asked for more proof
+  VERIFIED
+  REJECTED
+}
+
+enum ObjectionType {
+  OBJECTION // disputes the amount / the obligation
+  WAIVER // ຜ່ອນຜັນ — full waiver
+  REDUCTION // ຫຼຸດຍອດ
+  EXTENSION // extend due date
+}
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  RETURNED
+  CANCELLED
+}
+
+enum ApprovalType {
+  PROJECT_REGISTER // ຂຶ້ນທະບຽນໂຄງການ
+  OBLIGATION_ISSUE // ສ້າງພັນທະ (every cycle — answer 3.3)
+  ESCALATION // ທວງຂັ້ນສູງ
+  OBJECTION // ຜ່ອນຜັນ / ຫຼຸດຍອດ
+  PAYMENT_VERIFY // ຢືນຢັນການຮັບເງິນ (also closes — answer 6.1)
+  CERTIFICATE // ອອກໃບຢັ້ງຢືນ
+}
+
+enum StepRole {
+  PROPOSER
+  REVIEWER
+  APPROVER
+}
+
+enum CollectionActionType {
+  PHONE_CALL
+  LETTER
+  SITE_VISIT
+  NOTICE
+  MEETING
+  OTHER
+}
+
+enum ReminderChannel {
+  EMAIL
+  SMS
+  WHATSAPP
+}
+
+enum DeliveryStatus {
+  QUEUED
+  SENT
+  FAILED
+  SKIPPED // e.g. no phone / email on the contact
+}
+
+enum CertificateStatus {
+  DRAFT
+  PENDING_SIGN
+  ISSUED
+  REVOKED
+}
+
+// ─── Master data ─────────────────────────────────────────────────────────────
+
+/// ໜ່ວຍທຸລະກິດ — the legal company. Unique by TIN (answer 2.2).
+model Company {
+  id              BigInt  @id @default(autoincrement())
+  organization_id BigInt
+  tin             String  @db.VarChar(32) // ເລກປະຈຳຕົວຜູ້ເສຍພາສີ
+  enterprise_no   String? @db.VarChar(64) // ເລກທະບຽນວິສາຫະກິດ (fallback id)
+  name            String
+  name_en         String?
+  address         String?
+  province        String? @db.VarChar(80)
+  district        String? @db.VarChar(80)
+  village         String? @db.VarChar(80)
+  phone           String? @db.VarChar(32)
+  email           String?
+  note            String?
+
+  created_by BigInt?
+  updated_by BigInt?
+  created_at DateTime  @default(now())
+  updated_at DateTime  @default(now()) @updatedAt
+  deleted_at DateTime?
+  deleted_by BigInt?
+
+  contacts CompanyContact[]
+  projects Project[]
+  payments Payment[]
+
+  @@unique([organization_id, tin])
+  @@index([organization_id, deleted_at])
+  @@index([name(ops: raw("gin_trgm_ops")), tin(ops: raw("gin_trgm_ops"))], type: Gin)
+  @@map("company")
+}
+
+/// People who receive reminders (business units do not log in — answer 1.1).
+model CompanyContact {
+  id                BigInt  @id @default(autoincrement())
+  organization_id   BigInt
+  company_id        BigInt
+  full_name         String
+  position          String?
+  phone             String? @db.VarChar(32)
+  whatsapp          String? @db.VarChar(32)
+  email             String?
+  is_primary        Boolean @default(false)
+  receive_reminders Boolean @default(true)
+
+  created_at DateTime  @default(now())
+  updated_at DateTime  @default(now()) @updatedAt
+  deleted_at DateTime?
+
+  company Company @relation(fields: [company_id], references: [id], onDelete: Cascade)
+
+  @@index([company_id])
+  @@map("company_contact")
+}
+
+/// ໂຄງການ — obligations attach here (answer 2.1).
+model Project {
+  id                 BigInt        @id @default(autoincrement())
+  organization_id    BigInt
+  company_id         BigInt
+  code               String        @db.VarChar(32) // system code, e.g. PRJ-0001
+  name               String
+  sector             Sector
+  capacity_value     Decimal?      @db.Decimal(18, 4)
+  capacity_unit      String?       @db.VarChar(20) // MW, ton/yr, ha …
+  province           String?       @db.VarChar(80)
+  district           String?       @db.VarChar(80)
+  village            String?       @db.VarChar(80)
+  address            String? // ທີ່ຢູ່ລະອຽດ (registration section 2)
+  latitude           Decimal?      @db.Decimal(9, 6)
+  longitude          Decimal?      @db.Decimal(9, 6)
+  start_date         DateTime?     @db.Date
+  end_date           DateTime?     @db.Date
+  status             ProjectStatus @default(DRAFT)
+  description        String?
+  /// ເງື່ອນໄຂ ຫຼືຂໍ້ຜູກພັນພິເສດດ້ານສິ່ງແວດລ້ອມ (registration section 4)
+  special_conditions String?
+  version            Int           @default(0) // optimistic lock
+
+  approved_by BigInt?
+  approved_at DateTime?
+  created_by  BigInt?
+  updated_by  BigInt?
+  created_at  DateTime  @default(now())
+  updated_at  DateTime  @default(now()) @updatedAt
+  deleted_at  DateTime?
+  deleted_by  BigInt?
+
+  company      Company              @relation(fields: [company_id], references: [id], onDelete: Restrict)
+  licenses     ProjectLicense[]
+  documents    ProjectDocument[]
+  schedules    ObligationSchedule[]
+  obligations  Obligation[]
+  certificates Certificate[]
+
+  @@unique([organization_id, code])
+  @@index([organization_id, status])
+  @@index([organization_id, sector])
+  @@index([company_id])
+  @@index([organization_id, deleted_at])
+  @@index([name(ops: raw("gin_trgm_ops")), code(ops: raw("gin_trgm_ops"))], type: Gin)
+  @@map("project")
+}
+
+model ProjectLicense {
+  id              BigInt      @id @default(autoincrement())
+  organization_id BigInt
+  project_id      BigInt
+  type            LicenseType
+  number          String      @db.VarChar(64)
+  issued_by       String?
+  issued_date     DateTime?   @db.Date
+  expiry_date     DateTime?   @db.Date // license-expiry job reads this
+  file_id         BigInt? // → File (Boilerplate)
+
+  created_by BigInt?
+  created_at DateTime  @default(now())
+  updated_at DateTime  @default(now()) @updatedAt
+  deleted_at DateTime?
+
+  project Project @relation(fields: [project_id], references: [id], onDelete: Cascade)
+
+  @@unique([organization_id, type, number])
+  @@index([project_id])
+  @@index([organization_id, expiry_date])
+  @@map("project_license")
+}
+
+/// The 8 attachment kinds of the registration wizard (prototype line 260).
+model ProjectDocument {
+  id              BigInt  @id @default(autoincrement())
+  organization_id BigInt
+  project_id      BigInt
+  doc_type        String  @db.VarChar(40) // key from a code list, e.g. "ENTERPRISE_REG"
+  title           String?
+  file_id         BigInt // → File (Boilerplate)
+
+  created_by BigInt?
+  created_at DateTime  @default(now())
+  deleted_at DateTime?
+
+  project Project @relation(fields: [project_id], references: [id], onDelete: Cascade)
+
+  @@index([project_id, doc_type])
+  @@map("project_document")
+}
+
+// ─── Obligations ─────────────────────────────────────────────────────────────
+
+/// Configurable list of obligation kinds (answer 3.1 — admin adds the legal names).
+model ObligationType {
+  id              BigInt    @id @default(autoincrement())
+  organization_id BigInt
+  code            String    @db.VarChar(32)
+  name            String // Lao
+  frequency       Frequency
+  default_due_day Int       @default(15) // day of the month after the period ends
+  description     String?
+  is_active       Boolean   @default(true)
+  sort_order      Int       @default(0)
+
+  created_at DateTime @default(now())
+  updated_at DateTime @default(now()) @updatedAt
+
+  schedules   ObligationSchedule[]
+  obligations Obligation[]
+
+  @@unique([organization_id, code])
+  @@map("obligation_type")
+}
+
+/// "Project P owes type T, every <frequency>, amount A, from … to …".
+/// The generate-cycles job reads active schedules and creates one DRAFT Obligation
+/// per period (answer 3.3: each one still goes through review/approval).
+model ObligationSchedule {
+  id                 BigInt    @id @default(autoincrement())
+  organization_id    BigInt
+  project_id         BigInt
+  obligation_type_id BigInt
+  frequency          Frequency
+  /// Manual amount per cycle in LAK (answer 3.2 unanswered → manual for now).
+  amount             BigInt
+  currency_code      String    @default("LAK") @db.VarChar(3)
+  /// Reserved for auto-calculation later (e.g. rate × capacity).
+  calc_method        String?   @db.VarChar(40)
+  calc_params        Json?
+  start_date         DateTime  @db.Date
+  end_date           DateTime? @db.Date
+  due_day            Int? // overrides ObligationType.default_due_day
+  last_generated_to  DateTime? @db.Date // job watermark — idempotent generation
+  is_active          Boolean   @default(true)
+
+  created_by BigInt?
+  updated_by BigInt?
+  created_at DateTime  @default(now())
+  updated_at DateTime  @default(now()) @updatedAt
+  deleted_at DateTime?
+
+  project         Project        @relation(fields: [project_id], references: [id], onDelete: Cascade)
+  obligation_type ObligationType @relation(fields: [obligation_type_id], references: [id], onDelete: Restrict)
+  obligations     Obligation[]
+
+  @@index([organization_id, is_active])
+  @@index([project_id])
+  @@map("obligation_schedule")
+}
+
+/// One cycle of one obligation — the central row. Code format OB-YYMM-NNN.
+///
+/// Money is a ledger: balance = amount − waived_total − paid_total, where paid_total
+/// sums only VERIFIED PaymentAllocations. The three *_total columns are caches written
+/// in the same transaction as the rows they sum; the reconcile job re-checks them.
+model Obligation {
+  id                 BigInt            @id @default(autoincrement())
+  organization_id    BigInt
+  code               String            @db.VarChar(32)
+  project_id         BigInt
+  obligation_type_id BigInt
+  schedule_id        BigInt? // null = created by hand
+  period_start       DateTime          @db.Date
+  period_end         DateTime          @db.Date
+  due_date           DateTime          @db.Date
+  amount             BigInt // LAK
+  currency_code      String            @default("LAK") @db.VarChar(3)
+  waived_total       BigInt            @default(0)
+  paid_total         BigInt            @default(0)
+  balance            BigInt
+  status             ObligationStatus  @default(DRAFT)
+  /// Status to return to when an OBJECTION / VERIFYING detour ends.
+  previous_status    ObligationStatus?
+  version            Int               @default(0) // optimistic lock for transition()
+  note               String?
+
+  approved_by      BigInt?
+  approved_at      DateTime?
+  notified_at      DateTime?
+  overdue_at       DateTime?
+  closed_at        DateTime?
+  cancelled_reason String?
+
+  created_by BigInt?
+  updated_by BigInt?
+  created_at DateTime  @default(now())
+  updated_at DateTime  @default(now()) @updatedAt
+  deleted_at DateTime?
+
+  project         Project                   @relation(fields: [project_id], references: [id], onDelete: Restrict)
+  obligation_type ObligationType            @relation(fields: [obligation_type_id], references: [id], onDelete: Restrict)
+  schedule        ObligationSchedule?       @relation(fields: [schedule_id], references: [id], onDelete: SetNull)
+  history         ObligationStatusHistory[]
+  reminders       ObligationReminder[]
+  collection      CollectionAction[]
+  objections      Objection[]
+  allocations     PaymentAllocation[]
+
+  @@unique([organization_id, code])
+  /// One cycle per schedule per period — makes the generate job safe to re-run.
+  @@unique([schedule_id, period_start])
+  @@index([organization_id, status, due_date])
+  @@index([project_id, status])
+  @@index([organization_id, deleted_at])
+  @@map("obligation")
+}
+
+model ObligationStatusHistory {
+  id            BigInt            @id @default(autoincrement())
+  obligation_id BigInt
+  from_status   ObligationStatus?
+  to_status     ObligationStatus
+  action        String            @db.VarChar(40) // SUBMIT, APPROVE, RETURN, NOTIFY …
+  note          String?
+  actor_id      BigInt? // null = system job
+  created_at    DateTime          @default(now())
+
+  obligation Obligation @relation(fields: [obligation_id], references: [id], onDelete: Cascade)
+
+  @@index([obligation_id, created_at])
+  @@map("obligation_status_history")
+}
+
+/// Reminders sent 30 / 15 / 7 days before due (and after due).
+/// The unique key makes the reminder job idempotent.
+model ObligationReminder {
+  id              BigInt          @id @default(autoincrement())
+  organization_id BigInt
+  obligation_id   BigInt
+  offset_days     Int // +30, +15, +7 before due; negative = after due
+  channel         ReminderChannel
+  recipient       String
+  status          DeliveryStatus  @default(QUEUED)
+  outbox_id       BigInt? // → NotificationOutbox (Boilerplate)
+  error           String?
+  sent_at         DateTime?
+  created_at      DateTime        @default(now())
+
+  obligation Obligation @relation(fields: [obligation_id], references: [id], onDelete: Cascade)
+
+  @@unique([obligation_id, offset_days, channel, recipient])
+  @@index([organization_id, status])
+  @@map("obligation_reminder")
+}
+
+/// ການຕິດຕາມ / ທວງ — follow-up log recorded by TRACKING.
+model CollectionAction {
+  id               BigInt               @id @default(autoincrement())
+  organization_id  BigInt
+  obligation_id    BigInt
+  type             CollectionActionType
+  contacted_at     DateTime
+  contact_person   String?
+  result           String?
+  promise_pay_date DateTime?            @db.Date
+  next_follow_up   DateTime?            @db.Date
+  file_id          BigInt?
+
+  created_by BigInt?
+  created_at DateTime @default(now())
+
+  obligation Obligation @relation(fields: [obligation_id], references: [id], onDelete: Cascade)
+
+  @@index([obligation_id, contacted_at])
+  @@index([organization_id, next_follow_up])
+  @@map("collection_action")
+}
+
+/// ຄຳຄັດຄ້ານ / ຜ່ອນຜັນ / ຫຼຸດຍອດ. When APPROVED with approved_amount, that amount is
+/// added to Obligation.waived_total (and balance recomputed).
+model Objection {
+  id               BigInt        @id @default(autoincrement())
+  organization_id  BigInt
+  obligation_id    BigInt
+  type             ObjectionType
+  reason           String
+  requested_amount BigInt?
+  approved_amount  BigInt?
+  new_due_date     DateTime?     @db.Date // EXTENSION
+  status           RequestStatus @default(PENDING)
+  decision_note    String?
+  file_id          BigInt?
+
+  decided_by BigInt?
+  decided_at DateTime?
+  created_by BigInt?
+  created_at DateTime  @default(now())
+  updated_at DateTime  @default(now()) @updatedAt
+
+  obligation Obligation @relation(fields: [obligation_id], references: [id], onDelete: Cascade)
+
+  @@index([obligation_id])
+  @@index([organization_id, status])
+  @@map("objection")
+}
+
+// ─── Payments ────────────────────────────────────────────────────────────────
+
+model Bank {
+  id              BigInt  @id @default(autoincrement())
+  organization_id BigInt
+  code            String  @db.VarChar(20) // BCEL, LDB, STB, JDB …
+  name            String
+  is_active       Boolean @default(true)
+
+  payments Payment[]
+
+  @@unique([organization_id, code])
+  @@map("bank")
+}
+
+/// Money received from a company. May cover several obligations and may be a
+/// prepayment for 1 / 6 / 12 months: whatever is not allocated stays in
+/// `unallocated_amount` and is allocated FIFO when the next cycles are approved.
+model Payment {
+  id                 BigInt         @id @default(autoincrement())
+  organization_id    BigInt
+  code               String         @db.VarChar(32) // internal, e.g. PM-2611-001
+  company_id         BigInt
+  amount             BigInt
+  currency_code      String         @default("LAK") @db.VarChar(3)
+  unallocated_amount BigInt         @default(0)
+  paid_date          DateTime       @db.Date
+  channel            PaymentChannel
+  bank_id            BigInt?
+  bank_reference     String?        @db.VarChar(64) // transfer slip / TaxRIS ref
+  /// Receipt number — ours (RC-…) or the treasury's (answer 6.3 pending).
+  receipt_no         String?        @db.VarChar(64)
+  prepaid_months     Int? // 1, 6, 12
+  status             PaymentStatus  @default(PENDING_VERIFY)
+  evidence_file_id   BigInt?
+  note               String?
+  version            Int            @default(0)
+
+  verified_by   BigInt?
+  verified_at   DateTime?
+  reject_reason String?
+  created_by    BigInt?
+  updated_by    BigInt?
+  created_at    DateTime  @default(now())
+  updated_at    DateTime  @default(now()) @updatedAt
+  deleted_at    DateTime?
+
+  company     Company             @relation(fields: [company_id], references: [id], onDelete: Restrict)
+  bank        Bank?               @relation(fields: [bank_id], references: [id], onDelete: SetNull)
+  allocations PaymentAllocation[]
+
+  @@unique([organization_id, code])
+  @@unique([organization_id, receipt_no])
+  @@index([organization_id, status])
+  @@index([company_id, paid_date])
+  @@map("payment")
+}
+
+/// Which part of a payment pays which obligation (partial payments — answer 6.2).
+/// Counts toward Obligation.paid_total only once the Payment is VERIFIED.
+model PaymentAllocation {
+  id            BigInt   @id @default(autoincrement())
+  payment_id    BigInt
+  obligation_id BigInt
+  amount        BigInt
+  created_by    BigInt?
+  created_at    DateTime @default(now())
+
+  payment    Payment    @relation(fields: [payment_id], references: [id], onDelete: Cascade)
+  obligation Obligation @relation(fields: [obligation_id], references: [id], onDelete: Restrict)
+
+  @@unique([payment_id, obligation_id])
+  @@index([obligation_id])
+  @@map("payment_allocation")
+}
+
+// ─── Certificates ────────────────────────────────────────────────────────────
+
+/// ໃບຢັ້ງຢືນ — code CT-YYYY-NNNN. `verify_token` goes in the QR code so anyone can
+/// check authenticity on a public page.
+model Certificate {
+  id              BigInt            @id @default(autoincrement())
+  organization_id BigInt
+  code            String            @db.VarChar(32)
+  project_id      BigInt
+  period_start    DateTime          @db.Date
+  period_end      DateTime          @db.Date
+  status          CertificateStatus @default(DRAFT)
+  verify_token    String            @unique @db.VarChar(64)
+  file_id         BigInt? // generated PDF
+  signed_by       BigInt?
+  signed_at       DateTime?
+  revoked_reason  String?
+
+  created_by BigInt?
+  created_at DateTime @default(now())
+  updated_at DateTime @default(now()) @updatedAt
+
+  project Project @relation(fields: [project_id], references: [id], onDelete: Restrict)
+
+  @@unique([organization_id, code])
+  @@index([project_id])
+  @@map("certificate")
+}
+
+// ─── Approvals (answer 1.3) ──────────────────────────────────────────────────
+
+/// One request = one thing waiting for approval. `entity_type` + `entity_id` point to
+/// the row (project / obligation / objection / payment / certificate) — bare scalars,
+/// polymorphic, like EntityTranslation in the Boilerplate.
+model ApprovalRequest {
+  id              BigInt        @id @default(autoincrement())
+  organization_id BigInt
+  type            ApprovalType
+  entity_type     String        @db.VarChar(40)
+  entity_id       BigInt
+  status          RequestStatus @default(PENDING)
+  current_step    Int           @default(1)
+  submitted_by    BigInt?
+  submitted_at    DateTime      @default(now())
+  completed_at    DateTime?
+
+  steps ApprovalStep[]
+
+  @@index([organization_id, status, type])
+  @@index([entity_type, entity_id])
+  @@map("approval_request")
+}
+
+model ApprovalStep {
+  id         BigInt         @id @default(autoincrement())
+  request_id BigInt
+  step_no    Int
+  role       StepRole
+  department Department // which department must act on this step
+  decision   RequestStatus? // null = waiting
+  actor_id   BigInt?
+  comment    String?
+  decided_at DateTime?
+
+  request ApprovalRequest @relation(fields: [request_id], references: [id], onDelete: Cascade)
+
+  @@unique([request_id, step_no])
+  @@map("approval_step")
+}
+
+/// Config: the 1.3 matrix as data, so a change of who-approves-what is a row edit,
+/// not a deploy. Seeded from the confirmed answers.
+model ApprovalRule {
+  id              BigInt       @id @default(autoincrement())
+  organization_id BigInt
+  type            ApprovalType
+  step_no         Int
+  role            StepRole
+  department      Department
+
+  @@unique([organization_id, type, step_no])
+  @@map("approval_rule")
+}
+
+// ─── Document numbering ──────────────────────────────────────────────────────
+
+/// Gap-free running numbers: OB-YYMM-NNN, PM-YYMM-NNN, RC-…, CT-YYYY-NNNN.
+/// Take the next number with `UPDATE … SET last_no = last_no + 1 RETURNING last_no`
+/// inside the same transaction that inserts the document.
+model DocumentSequence {
+  id              BigInt @id @default(autoincrement())
+  organization_id BigInt
+  doc_type        String @db.VarChar(10) // OB, PM, RC, CT, PRJ
+  period_key      String @db.VarChar(8) // "2611", "2026", or "" for never-reset
+  last_no         Int    @default(0)
+
+  @@unique([organization_id, doc_type, period_key])
+  @@map("document_sequence")
+}

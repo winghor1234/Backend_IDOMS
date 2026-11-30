@@ -1,0 +1,64 @@
+services:
+  # postgres:
+  #   image: postgres:16-alpine
+  #   environment:
+  #     POSTGRES_USER: ${POSTGRES_USER:-hankha}
+  #     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hankha_dev}
+  #     POSTGRES_DB: ${POSTGRES_DB:-hankha_sync}
+  #   ports:
+  #     - "${POSTGRES_PORT:-5433}:5432"
+  #   volumes:
+  #     - postgres_data:/var/lib/postgresql/data
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-hankha} -d ${POSTGRES_DB:-hankha_sync}"]
+  #     interval: 10s
+  #     timeout: 5s
+  #     retries: 5
+  #   restart: unless-stopped
+
+  # The ONE Redis for local development: the notify queue
+  # (notify-email-*, notify-whatsapp, notify-results, the probe queues).
+  #
+  # It used to be two. apps/hankha-notify-contract shipped a second Redis on 6381 and the
+  # three worker .env.examples defaulted to it, while the backend sat on 6380 — so a
+  # developer running both stacks had the producer writing to one broker and the consumers
+  # blocking on another. Every send then "succeeded" (enqueued: true, outbox row PUBLISHED)
+  # and no worker ever saw it. One broker removes that failure mode by construction.
+  #
+  # The API still runs fine without it — leave REDIS_URL empty and the whole layer stays
+  # inert. The email worker does NOT: it exits at boot, on purpose.
+  redis:
+    image: redis:7-alpine
+    # `noeviction` is REQUIRED by BullMQ: any `allkeys-*` policy silently evicts queue state
+    # under memory pressure, which here means messages that are never delivered.
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy noeviction
+    ports:
+      - "${REDIS_PORT:-6380}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # Catches every outbound message so a real send can be verified without a real mailbox.
+  # Point the mail config at it with MAIL_PROVIDER=smtp, SMTP_HOST=localhost,
+  # SMTP_PORT=1026, SMTP_SECURE=false, and no user/pass. UI: http://localhost:8026
+  #
+  # Moved here from apps/hankha-notify-contract's compose when that repo was deleted.
+  mailhog:
+    image: mailhog/mailhog:latest
+    container_name: nafri-mailhog
+    ports:
+      - "${MAILHOG_SMTP_PORT:-1026}:1025"
+      - "${MAILHOG_UI_PORT:-8026}:8025"
+    # Mailhog logs a line per connection; at SMTP debug volume that is pure noise.
+    logging:
+      driver: none
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:

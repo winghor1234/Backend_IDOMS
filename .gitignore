@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+*.tsbuildinfo
+pompt.md
+
+# Env & secrets
+.env
+# Bare `.env` does not match siblings like `.env.bak`, `.env.local` or `.env.20260906`.
+# A hand-made backup of a real .env is a full credential dump, so ignore the whole family
+# and re-include only the two that are meant to be tracked.
+.env.*
+!.env.example
+# .env.prod is NOT committed here (may hold real values) — keep production config out of git.
+
+# Runtime data (git-ignored volumes)
+logs/
+!logs/.gitkeep
+uploads/
+!uploads/.gitkeep
+
+# Test / coverage
+coverage/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Prisma
+prisma/*.db
+src/generated/
+

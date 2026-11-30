@@ -1,0 +1,91 @@
+import { assertCanDecide, type DecideInput } from '@/modules/approvals/approval.service';
+import type { ApprovalRequest, ApprovalStep } from '@/generated/prisma/client';
+
+const SUBMITTER = 1n;
+const REVIEWER = 2n;
+const APPROVER = 3n;
+
+function step(step_no: number, role: ApprovalStep['role'], over: Partial<ApprovalStep> = {}): ApprovalStep {
+  return {
+    id: BigInt(step_no),
+    request_id: 10n,
+    step_no,
+    role,
+    department: role === 'PROPOSER' ? 'TRACKING' : 'INSPECTION',
+    decision: null,
+    actor_id: null,
+    comment: null,
+    decided_at: null,
+    ...over,
+  };
+}
+
+/** A PROJECT_REGISTER request just after submit: step 1 decided by the submitter, step 2 open. */
+function request(over: Partial<ApprovalRequest> = {}, steps?: ApprovalStep[]) {
+  return {
+    id: 10n,
+    organization_id: 1n,
+    type: 'PROJECT_REGISTER' as const,
+    entity_type: 'project',
+    entity_id: 5n,
+    status: 'PENDING' as const,
+    current_step: 2,
+    submitted_by: SUBMITTER,
+    submitted_at: new Date(),
+    completed_at: null,
+    ...over,
+    steps: steps ?? [
+      step(1, 'PROPOSER', { decision: 'APPROVED', actor_id: SUBMITTER }),
+      step(2, 'REVIEWER'),
+      step(3, 'APPROVER'),
+    ],
+  };
+}
+
+const input = (over: Partial<DecideInput> = {}): DecideInput => ({
+  organizationId: 1n,
+  actorId: REVIEWER,
+  permissions: ['projects.review', 'projects.approve'],
+  decision: 'APPROVE',
+  ...over,
+});
+
+describe('assertCanDecide — approval rules', () => {
+  it('lets a reviewer decide the open REVIEWER step', () => {
+    expect(assertCanDecide(request(), input()).step_no).toBe(2);
+  });
+
+  it('needs the permission of the CURRENT step role', () => {
+    expect(() => assertCanDecide(request(), input({ permissions: ['projects.approve'] }))).toThrow('projects.review');
+    const atApprover = request({ current_step: 3 }, [
+      step(1, 'PROPOSER', { decision: 'APPROVED', actor_id: SUBMITTER }),
+      step(2, 'REVIEWER', { decision: 'APPROVED', actor_id: REVIEWER }),
+      step(3, 'APPROVER'),
+    ]);
+    expect(() => assertCanDecide(atApprover, input({ actorId: APPROVER, permissions: ['projects.review'] }))).toThrow('projects.approve');
+  });
+
+  it('never lets the submitter decide their own request', () => {
+    expect(() => assertCanDecide(request(), input({ actorId: SUBMITTER }))).toThrow('you submitted');
+  });
+
+  it('never lets one person decide two steps of the same request', () => {
+    const atApprover = request({ current_step: 3 }, [
+      step(1, 'PROPOSER', { decision: 'APPROVED', actor_id: SUBMITTER }),
+      step(2, 'REVIEWER', { decision: 'APPROVED', actor_id: REVIEWER }),
+      step(3, 'APPROVER'),
+    ]);
+    expect(() => assertCanDecide(atApprover, input({ actorId: REVIEWER }))).toThrow('another step');
+    expect(assertCanDecide(atApprover, input({ actorId: APPROVER })).step_no).toBe(3);
+  });
+
+  it('requires a reason to send back', () => {
+    expect(() => assertCanDecide(request(), input({ decision: 'RETURN' }))).toThrow('reason');
+    expect(() => assertCanDecide(request(), input({ decision: 'RETURN', comment: '   ' }))).toThrow('reason');
+    expect(assertCanDecide(request(), input({ decision: 'RETURN', comment: 'TIN is wrong' })).step_no).toBe(2);
+  });
+
+  it('refuses a request that is no longer pending', () => {
+    expect(() => assertCanDecide(request({ status: 'APPROVED' }), input())).toThrow('already been decided');
+  });
+});
