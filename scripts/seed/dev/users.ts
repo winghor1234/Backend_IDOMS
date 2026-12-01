@@ -69,15 +69,16 @@ const FLAGSHIP_STAFF: DemoUserSeed[] = range(16).map((i) => {
 export const DEMO_USERS: DemoUserSeed[] = [...ROLE_LOGINS, ...FLAGSHIP_STAFF];
 
 /**
- * One login per department (ລະບົບຕິດຕາມພັນທະ) — plus a second inspector, because a registration
- * needs a REVIEWER and a different APPROVER (segregation of duties). Kept out of `DEMO_USERS` for
- * the same index-stability reason as the username-only login.
+ * One login per role (ລະບົບຕິດຕາມພັນທະ): tracking, inspector (REVIEWER), head (APPROVER),
+ * finance and executive. Kept out of `DEMO_USERS` for the same index-stability reason as the
+ * username-only login — new logins are APPENDED so existing staff ids/barcodes stay put.
  */
 const DEPARTMENT_LOGINS: SeedLogin[] = [
   { key: 'user_demo_tracking', email: 'tracking@demo.test', username: 'tracking.demo', name: 'ສົມໃຈ ພົມມະວົງ (Somchai — ຕິດຕາມພັນທະ)', roleSlug: 'role_tracking', avatar: 'profiles/profile-male1.avif' },
   { key: 'user_demo_inspection', email: 'inspection@demo.test', username: 'inspection.demo', name: 'ວິໄລ ສີສະຫວາດ (Vilay — ກວດກາ)', roleSlug: 'role_inspection', avatar: 'profiles/profile-female1.avif' },
-  { key: 'user_demo_inspection2', email: 'inspection2@demo.test', username: 'inspection2.demo', name: 'ບົວພັນ ແກ້ວມະນີ (Bouaphanh — ຫົວໜ້າກວດກາ)', roleSlug: 'role_inspection', avatar: 'profiles/profile-male2.avif' },
+  { key: 'user_demo_inspection2', email: 'inspection2@demo.test', username: 'inspection2.demo', name: 'ບົວພັນ ແກ້ວມະນີ (Bouaphanh — ຫົວໜ້າ)', roleSlug: 'role_head', avatar: 'profiles/profile-male2.avif' },
   { key: 'user_demo_finance', email: 'finance@demo.test', username: 'finance.demo', name: 'ສົມສະຫວັນ ວົງດາລາ (Somsavanh — ການເງິນ)', roleSlug: 'role_finance', avatar: 'profiles/profile-female2.avif' },
+  { key: 'user_demo_executive', email: 'executive@demo.test', username: 'executive.demo', name: 'ພອນສະຫວັນ ອິນທະວົງ (Phonesavanh — ຜູ້ບໍລິຫານ)', roleSlug: 'role_executive', avatar: 'profiles/profile-male1.avif' },
 ];
 
 /** Every flagship account the seed creates. */

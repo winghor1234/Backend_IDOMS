@@ -76,6 +76,17 @@ export const INSPECTION_CODES = [
   'projects.manage', // register / edit / submit (ຝ່າຍຕິດຕາມພັນທະ)
   'projects.review', // REVIEWER step of a registration (ຝ່າຍກວດກາ)
   'projects.approve', // APPROVER step of a registration (ຝ່າຍກວດກາ)
+  'obligations.read', // obligations (ລາຍການພັນທະ) — read
+  'obligations.manage', // create / edit / submit / follow up (ຝ່າຍຕິດຕາມພັນທະ)
+  'obligations.review', // REVIEWER step of an obligation (ຝ່າຍກວດກາ)
+  'obligations.approve', // APPROVER step of an obligation (ຝ່າຍກວດກາ)
+  'payments.read', // payments, receipts and the finance page — read
+  'payments.record', // "ບັນທຶກການຊຳລະ" on an obligation (ຝ່າຍຕິດຕາມພັນທະ)
+  'payments.verify', // confirm a payment + receipt, or ask for evidence (ຝ່າຍການເງິນ)
+  'certificates.read', // certificates (ໃບຢັ້ງຢືນ) — read
+  'certificates.issue', // prepare a certificate for a closed obligation (ຝ່າຍຕິດຕາມພັນທະ)
+  'certificates.sign', // sign or revoke a certificate (ຫົວໜ້າ)
+  'reports.read', // ລາຍງານ — collection by sector / province, Excel export (every role)
   'approvals.read', // the shared approval queue
 ];
 
@@ -131,18 +142,73 @@ export const SYSTEM_ROLES: RoleSeed[] = [
     id: 'role_tracking',
     name: 'ຝ່າຍຕິດຕາມພັນທະ',
     description: 'Tracking: registers projects and obligations, follows up and submits for approval.',
-    grants: [...MEMBER_GRANTS, 'projects.read', 'projects.manage', 'approvals.read'],
+    grants: [
+      ...MEMBER_GRANTS,
+      'projects.read',
+      'projects.manage',
+      'obligations.read',
+      'obligations.manage',
+      'payments.read',
+      'payments.record',
+      'certificates.read',
+      'reports.read',
+      'certificates.issue',
+      'approvals.read',
+    ],
   },
+  // Reviewer (step 2) and approver (step 3) are separate roles (ANALYSIS-v2 §2): the inspector
+  // checks the data and may return it; only the head approves.
   {
     id: 'role_inspection',
     name: 'ຝ່າຍກວດກາ',
-    description: 'Inspection: reviews and approves registrations and obligations.',
-    grants: [...MEMBER_GRANTS, 'projects.read', 'projects.review', 'projects.approve', 'approvals.read'],
+    description: 'Inspection: checks registrations, obligations and escalations (REVIEWER step); may return them.',
+    grants: [
+      ...MEMBER_GRANTS,
+      'projects.read',
+      'projects.review',
+      'obligations.read',
+      'obligations.review',
+      'certificates.read',
+      'reports.read',
+      'approvals.read',
+    ],
+  },
+  {
+    id: 'role_head',
+    name: 'ຫົວໜ້າ (ຜູ້ອະນຸມັດ)',
+    description: 'Head: approves registrations, obligations and escalations (APPROVER step).',
+    grants: [
+      ...MEMBER_GRANTS,
+      'projects.read',
+      'projects.approve',
+      'obligations.read',
+      'obligations.approve',
+      'payments.read',
+      'certificates.read',
+      'reports.read',
+      'certificates.sign',
+      'approvals.read',
+    ],
   },
   {
     id: 'role_finance',
     name: 'ຝ່າຍການເງິນ',
-    description: 'Finance: verifies payments, closes obligations and issues certificates.',
-    grants: [...MEMBER_GRANTS, 'projects.read', 'approvals.read'],
+    description: 'Finance: verifies payments (receipt) — which closes the obligation.',
+    grants: [
+      ...MEMBER_GRANTS,
+      'projects.read',
+      'obligations.read',
+      'payments.read',
+      'payments.verify',
+      'certificates.read',
+      'reports.read',
+      'approvals.read',
+    ],
+  },
+  {
+    id: 'role_executive',
+    name: 'ຜູ້ບໍລິຫານ',
+    description: 'Executive: read-only — the dashboard, projects, obligations and finance figures.',
+    grants: [...MEMBER_GRANTS, 'projects.read', 'obligations.read', 'payments.read', 'certificates.read', 'reports.read'],
   },
 ];

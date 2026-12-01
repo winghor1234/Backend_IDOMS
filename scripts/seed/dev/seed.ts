@@ -10,6 +10,7 @@ import { seedPlatform } from './platform';
 import { seedExtras } from './extras';
 import { seedSatellites } from './satellites';
 import { seedInspection } from './inspection';
+import { seedObligations } from './obligations';
 import { logImageSummary, resetImageStats } from './images';
 
 /**
@@ -111,11 +112,14 @@ async function main(): Promise<void> {
       if (id === undefined) throw new Error(`${email} was not seeded`);
       return id;
     };
-    await seedInspection(prisma, demoOrg.orgId, {
+    const actors = {
       tracking: need('tracking@demo.test'),
       reviewer: need('inspection@demo.test'),
       approver: need('inspection2@demo.test'),
-    });
+      finance: need('finance@demo.test'),
+    };
+    await seedInspection(prisma, demoOrg.orgId, actors);
+    await seedObligations(prisma, demoOrg.orgId, actors);
   }
 
 

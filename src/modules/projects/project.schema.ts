@@ -115,6 +115,33 @@ export const addDocumentSchema = z
   })
   .refine((v) => v.doc_type !== 'OTHER' || Boolean(v.title), { message: 'Name the document', path: ['title'] });
 
+export const FREQUENCIES = ['MONTHLY', 'QUARTERLY', 'YEARLY'] as const;
+export const CALC_METHODS = ['AUTO', 'MANUAL'] as const;
+export const PAY_CHANNELS = ['BANK_TRANSFER', 'TAXRIS', 'CASH'] as const;
+export const NOTIFY_CHANNELS = ['EMAIL', 'SMS', 'WHATSAPP', 'APP'] as const;
+export const PAY_METHODS = ['CASH', 'ONLINE'] as const;
+export const BANKS = ['BCEL', 'LDB', 'ST_BANK', 'JDB'] as const;
+
+/**
+ * Sections 5 (obligation & reminders) and 7 (price & payment) — a partial update of the
+ * project's registration schedule; each section sends only its own fields.
+ */
+export const scheduleSchema = z
+  .object({
+    // Section 5
+    frequency: z.enum(FREQUENCIES).optional(),
+    calc_method: z.enum(CALC_METHODS).optional(),
+    pay_channel: z.enum(PAY_CHANNELS).optional(),
+    notify_days: z.union([z.literal(30), z.literal(15), z.literal(7)]).optional(),
+    notify_channels: z.array(z.enum(NOTIFY_CHANNELS)).max(4).optional(),
+    // Section 7
+    amount: z.coerce.number().int().min(0).max(1e15).optional(),
+    plan_months: z.union([z.literal(1), z.literal(6), z.literal(12)]).optional(),
+    pay_method: z.enum(PAY_METHODS).optional(),
+    bank: z.enum(BANKS).nullable().optional(),
+  })
+  .refine((v) => Object.keys(v).length > 0, { message: 'At least one field must be provided' });
+
 export const decisionSchema = z.object({ comment: z.string().trim().max(1000).optional() });
 export const returnSchema = z.object({ comment: z.string().trim().min(1, 'A reason is required').max(1000) });
 
@@ -123,3 +150,4 @@ export type CreateProjectInput = z.infer<typeof createProjectSchema>;
 export type UpdateProjectInput = z.infer<typeof updateProjectSchema>;
 export type PutLicensesInput = z.infer<typeof putLicensesSchema>;
 export type AddDocumentInput = z.infer<typeof addDocumentSchema>;
+export type ScheduleInput = z.infer<typeof scheduleSchema>;

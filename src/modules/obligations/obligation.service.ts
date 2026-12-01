@@ -1,0 +1,564 @@
+import type { ObligationStatus } from '@/generated/prisma/client';
+import { AuditAction } from '@/generated/prisma/client';
+import { AUDIT_ENTITY, recordAudit } from '@/common/audit';
+import { BadRequestError, ConflictError, NotFoundError } from '@/common/errors';
+import { formatDocumentNo, nextDocumentNo } from '@/common/sequence/document-number';
+import { paginate, type Paginated } from '@/common/utils/pagination';
+import { withTransaction } from '@/infra/prisma';
+import { approvalService, type ApprovalService, type Decision } from '@/modules/approvals/approval.service';
+import {
+  type ObligationDetailRow,
+  type ObligationListRow,
+  type ObligationRepository,
+  obligationRepository,
+} from '@/modules/obligations/obligation.repository';
+import {
+  CANCELLABLE,
+  defaultPeriod,
+  ESCALATABLE,
+  OBJECTABLE,
+  isEditable,
+  isOverdue,
+  OPEN,
+  periodKeyOf,
+  STAGE_STATUSES,
+  stageOf,
+  SUBMITTABLE,
+} from '@/modules/obligations/obligation.rules';
+import type {
+  CreateObligationInput,
+  ObjectionInput,
+  ListObligationsQuery,
+  UpdateObligationInput,
+} from '@/modules/obligations/obligation.schema';
+import type {
+  ObligationDetailView,
+  ObligationListItem,
+  ObligationStats,
+  ObligationTypeView,
+} from '@/modules/obligations/obligation.types';
+
+const ENTITY = 'obligation';
+
+const isoDate = (d: Date): string => d.toISOString().slice(0, 10);
+const startOfTodayUtc = (): Date => new Date(`${isoDate(new Date())}T00:00:00.000Z`);
+const toDate = (s: string): Date => new Date(`${s}T00:00:00.000Z`);
+
+function toListItem(o: ObligationListRow): ObligationListItem {
+  const { company, ...project } = o.project;
+  return {
+    id: o.id,
+    code: o.code,
+    status: o.status,
+    stage: stageOf(o.status),
+    period_start: isoDate(o.period_start),
+    period_end: isoDate(o.period_end),
+    due_date: isoDate(o.due_date),
+    overdue: isOverdue(o.status, o.due_date),
+    amount: o.amount.toString(),
+    balance: o.balance.toString(),
+    paid_total: o.paid_total.toString(),
+    type: o.obligation_type,
+    project,
+    company,
+    updated_at: o.updated_at.toISOString(),
+  };
+}
+
+type Actor = { id: bigint; permissions: readonly string[] };
+
+/**
+ * Obligations (ຂັ້ນຕອນທີ 2): ACTIVE project → DRAFT → submit → reviewer → approver → NOTIFIED
+ * → (past due) COLLECTING. Payments, escalation and objections arrive with their own modules;
+ * every status change goes through `move()` so the history row is never skipped.
+ */
+export class ObligationService {
+  constructor(
+    private readonly repo: ObligationRepository = obligationRepository,
+    private readonly approvals: ApprovalService = approvalService,
+  ) {}
+
+  async list(organizationId: bigint, query: ListObligationsQuery): Promise<Paginated<ObligationListItem>> {
+    const statuses =
+      query.status !== undefined ? [query.status] : query.stage !== undefined ? STAGE_STATUSES[query.stage] : undefined;
+    const [rows, total] = await this.repo.list(organizationId, {
+      q: query.q,
+      statuses,
+      project_id: query.project_id,
+      ...(query.overdue ? { overdueBefore: startOfTodayUtc(), openStatuses: OPEN } : {}),
+      limit: query.limit,
+      offset: query.offset,
+    });
+    return paginate(rows.map(toListItem), total, query);
+  }
+
+  /** Dashboard figures: count + balance per status and per stage, open total, overdue slice. */
+  async stats(organizationId: bigint): Promise<ObligationStats> {
+    const { byStatus, overdue } = await this.repo.stats(organizationId, startOfTodayUtc(), OPEN);
+    const by_status: ObligationStats['by_status'] = {};
+    const by_stage = STAGE_STATUSES.map(() => 0);
+    let openCount = 0;
+    let openAmount = 0n;
+    for (const r of byStatus) {
+      by_status[r.status] = r._count._all;
+      const stage = stageOf(r.status);
+      if (stage !== null) by_stage[stage]! += r._count._all;
+      if (OPEN.includes(r.status)) {
+        openCount += r._count._all;
+        openAmount += r._sum.balance ?? 0n;
+      }
+    }
+    return {
+      by_status,
+      by_stage,
+      open: { count: openCount, amount: openAmount.toString() },
+      overdue: { count: overdue._count._all, amount: (overdue._sum.balance ?? 0n).toString() },
+    };
+  }
+
+  async types(organizationId: bigint): Promise<{ items: ObligationTypeView[] }> {
+    return { items: await this.repo.listTypes(organizationId) };
+  }
+
+  async get(organizationId: bigint, id: bigint): Promise<ObligationDetailView> {
+    const o = await this.repo.findInOrg(organizationId, id);
+    if (!o) throw new NotFoundError('Obligation not found');
+    return this.toDetail(organizationId, o);
+  }
+
+  private async toDetail(organizationId: bigint, o: ObligationDetailRow): Promise<ObligationDetailView> {
+    const actorIds = [...new Set(o.history.map((h) => h.actor_id).filter((v): v is bigint => v !== null))];
+    const [users, approvals] = await Promise.all([
+      this.repo.userNames(actorIds),
+      this.approvals.historyForEntity(organizationId, ENTITY, o.id),
+    ]);
+    const nameOf = new Map(users.map((u) => [u.id.toString(), u.name || u.email]));
+    return {
+      ...toListItem(o),
+      currency_code: o.currency_code,
+      waived_total: o.waived_total.toString(),
+      note: o.note,
+      editable: isEditable(o.status),
+      cancelled_reason: o.cancelled_reason,
+      approved_at: o.approved_at?.toISOString() ?? null,
+      notified_at: o.notified_at?.toISOString() ?? null,
+      closed_at: o.closed_at?.toISOString() ?? null,
+      created_by: o.created_by,
+      created_at: o.created_at.toISOString(),
+      history: o.history.map((h) => ({
+        id: h.id,
+        from_status: h.from_status,
+        to_status: h.to_status,
+        action: h.action,
+        note: h.note,
+        actor: h.actor_id ? { id: h.actor_id, name: nameOf.get(h.actor_id.toString()) ?? '—' } : null,
+        created_at: h.created_at.toISOString(),
+      })),
+      payments: o.allocations.map(({ payment: p, amount }) => ({
+        id: p.id,
+        code: p.code,
+        amount: amount.toString(),
+        paid_date: isoDate(p.paid_date),
+        channel: p.channel,
+        bank: p.bank?.code ?? null,
+        bank_reference: p.bank_reference,
+        status: p.status,
+        receipt_no: p.receipt_no,
+        reject_reason: p.reject_reason,
+        note: p.note,
+        created_by: p.created_by,
+        created_at: p.created_at.toISOString(),
+      })),
+      objections: o.objections.map((x) => ({
+        id: x.id,
+        type: x.type,
+        reason: x.reason,
+        requested_amount: x.requested_amount?.toString() ?? null,
+        approved_amount: x.approved_amount?.toString() ?? null,
+        new_due_date: x.new_due_date ? isoDate(x.new_due_date) : null,
+        status: x.status,
+        decision_note: x.decision_note,
+        decided_at: x.decided_at?.toISOString() ?? null,
+        created_by: x.created_by,
+        created_at: x.created_at.toISOString(),
+      })),
+      certificate: o.certificates[0] ?? null,
+      approval: approvals.find((a) => a.status === 'PENDING') ?? null,
+      approval_history: approvals,
+    };
+  }
+
+  private async load(organizationId: bigint, id: bigint) {
+    const o = await this.repo.findInOrg(organizationId, id);
+    if (!o) throw new NotFoundError('Obligation not found');
+    return o;
+  }
+
+  /** "ສ້າງພັນທະ" from a registered (ACTIVE) project. */
+  async create(organizationId: bigint, userId: bigint, input: CreateObligationInput): Promise<ObligationDetailView> {
+    const project = await this.repo.findProject(organizationId, input.project_id);
+    if (!project) throw new NotFoundError('Project not found');
+    if (project.status !== 'ACTIVE') throw new ConflictError('Obligations can only be created for an approved project');
+
+    // Defaults come from registration sections 5 + 7: the schedule's type, and its monthly
+    // amount × the chosen plan (1 / 6 / 12 months) — the prototype's `amt * plan`.
+    const schedule = await this.repo.findSchedule(project.id);
+    const typeId = input.obligation_type_id ?? schedule?.obligation_type_id;
+    const type = typeId
+      ? await this.repo.findType(organizationId, typeId)
+      : (await this.repo.listTypes(organizationId))[0];
+    if (!type) throw new BadRequestError('No obligation type is configured for this organization');
+
+    const today = new Date();
+    const period = defaultPeriod(today, type.default_due_day);
+    const due = input.due_date ? toDate(input.due_date) : period.due;
+    const plan = Number((schedule?.calc_params as { plan_months?: number } | null)?.plan_months ?? 1);
+    const amount = input.amount !== undefined ? BigInt(input.amount) : (schedule?.amount ?? 0n) * BigInt(plan);
+
+    const id = await withTransaction(async (tx) => {
+      const key = periodKeyOf(today);
+      const code = formatDocumentNo('OB', await nextDocumentNo(tx, organizationId, 'OB', key), key);
+      const repo = this.repo.withDb(tx);
+      const o = await repo.create({
+        organization_id: organizationId,
+        code,
+        project_id: project.id,
+        obligation_type_id: type.id,
+        period_start: period.start,
+        period_end: period.end,
+        due_date: due,
+        amount,
+        balance: amount,
+        status: 'DRAFT',
+        note: input.note ?? null,
+        created_by: userId,
+        updated_by: userId,
+      });
+      await repo.addHistory({ obligation_id: o.id, from_status: null, to_status: 'DRAFT', action: 'CREATE', actor_id: userId });
+      return o.id;
+    });
+    const view = await this.get(organizationId, id);
+    recordAudit({
+      action: AuditAction.CREATE,
+      entityType: AUDIT_ENTITY.OBLIGATION,
+      entityId: id,
+      entityLabel: `${view.code} ${project.company.name}`,
+      after: { code: view.code, project: project.code, type: type.name, amount: view.amount, due_date: view.due_date },
+    });
+    return view;
+  }
+
+  /** Amount, due date, type, period and note — only while DRAFT / RETURNED. */
+  async update(organizationId: bigint, userId: bigint, id: bigint, input: UpdateObligationInput): Promise<ObligationDetailView> {
+    const o = await this.load(organizationId, id);
+    if (!isEditable(o.status)) throw new ConflictError(`An obligation in status ${o.status} cannot be edited`);
+    if (input.obligation_type_id && !(await this.repo.findType(organizationId, input.obligation_type_id))) {
+      throw new BadRequestError('Unknown obligation type');
+    }
+    const start = input.period_start ? toDate(input.period_start) : o.period_start;
+    const end = input.period_end ? toDate(input.period_end) : o.period_end;
+    if (start > end) throw new BadRequestError('The period must end on or after it starts');
+
+    const amount = input.amount !== undefined ? BigInt(input.amount) : o.amount;
+    await this.repo.update(id, {
+      ...(input.obligation_type_id ? { obligation_type_id: input.obligation_type_id } : {}),
+      ...(input.note !== undefined ? { note: input.note } : {}),
+      ...(input.due_date ? { due_date: toDate(input.due_date) } : {}),
+      period_start: start,
+      period_end: end,
+      amount,
+      balance: amount - o.waived_total - o.paid_total,
+      updated_by: userId,
+    });
+    recordAudit({
+      action: AuditAction.UPDATE,
+      entityType: AUDIT_ENTITY.OBLIGATION,
+      entityId: id,
+      entityLabel: o.code,
+      before: { amount: o.amount.toString(), due_date: isoDate(o.due_date), note: o.note },
+      after: input as Record<string, unknown>,
+    });
+    return this.get(organizationId, id);
+  }
+
+  /** Change status + write the history row, in the caller's transaction. */
+  private async move(
+    repo: ObligationRepository,
+    o: { id: bigint; status: ObligationStatus },
+    to: ObligationStatus,
+    action: string,
+    actorId: bigint,
+    extra: Parameters<ObligationRepository['update']>[1] = {},
+    note?: string | null,
+  ) {
+    await repo.update(o.id, { status: to, updated_by: actorId, ...extra });
+    await repo.addHistory({ obligation_id: o.id, from_status: o.status, to_status: to, action, note: note ?? null, actor_id: actorId });
+  }
+
+  private audit(o: { id: bigint; code: string; status: ObligationStatus }, to: ObligationStatus) {
+    recordAudit({
+      action: AuditAction.UPDATE,
+      entityType: AUDIT_ENTITY.OBLIGATION,
+      entityId: o.id,
+      entityLabel: o.code,
+      changes: [{ field: 'status', from: o.status, to }],
+    });
+  }
+
+  /** "ສົ່ງກວດກາ" — DRAFT/RETURNED → REVIEW + an OBLIGATION_ISSUE approval request. */
+  async submit(organizationId: bigint, userId: bigint, id: bigint, note?: string): Promise<ObligationDetailView> {
+    const o = await this.load(organizationId, id);
+    if (!SUBMITTABLE.includes(o.status)) throw new ConflictError(`An obligation in status ${o.status} cannot be submitted`);
+    if (o.amount <= 0n) throw new BadRequestError('Set the amount before submitting');
+    await withTransaction(async (tx) => {
+      await this.approvals.start(tx, {
+        organizationId,
+        type: 'OBLIGATION_ISSUE',
+        entityType: ENTITY,
+        entityId: id,
+        submittedBy: userId,
+      });
+      await this.move(this.repo.withDb(tx), o, 'REVIEW', 'SUBMIT', userId, {}, note);
+    });
+    this.audit(o, 'REVIEW');
+    return this.get(organizationId, id);
+  }
+
+  /**
+   * Reviewer / approver, for whichever request is open on the obligation:
+   *  - OBLIGATION_ISSUE (status REVIEW): the last approval issues the notice; a return reopens it.
+   *  - ESCALATION (status COLLECTING): the last approval moves it to ESCALATED; a return leaves
+   *    it COLLECTING.
+   */
+  async decide(organizationId: bigint, actor: Actor, id: bigint, decision: Decision, comment?: string): Promise<ObligationDetailView> {
+    const o = await this.load(organizationId, id);
+    if (o.status === 'COLLECTING') return this.decideEscalation(organizationId, actor, o, decision, comment);
+    if (o.status === 'OBJECTION') return this.decideObjection(organizationId, actor, o, decision, comment);
+    if (o.status !== 'REVIEW') throw new ConflictError('This obligation is not waiting for approval');
+    const to = await withTransaction(async (tx) => {
+      const { outcome } = await this.approvals.decideForEntity(tx, ENTITY, id, {
+        organizationId,
+        actorId: actor.id,
+        permissions: actor.permissions,
+        decision,
+        comment,
+      });
+      const repo = this.repo.withDb(tx);
+      const now = new Date();
+      if (outcome === 'APPROVED') {
+        await this.move(repo, o, 'NOTIFIED', 'APPROVE', actor.id, { approved_by: actor.id, approved_at: now, notified_at: now }, comment);
+        return 'NOTIFIED' as const;
+      }
+      if (outcome === 'RETURNED') {
+        await this.move(repo, o, 'RETURNED', 'RETURN', actor.id, {}, comment);
+        return 'RETURNED' as const;
+      }
+      await repo.addHistory({ obligation_id: o.id, from_status: o.status, to_status: o.status, action: 'REVIEW', note: comment ?? null, actor_id: actor.id });
+      return null;
+    });
+    if (to) this.audit(o, to);
+    return this.get(organizationId, id);
+  }
+
+  /** "ສ້າງວຽກທວງ" — a notified obligation is followed up (NOTIFIED → COLLECTING). */
+  async startCollecting(organizationId: bigint, userId: bigint, id: bigint, note?: string): Promise<ObligationDetailView> {
+    const o = await this.load(organizationId, id);
+    if (o.status !== 'NOTIFIED') throw new ConflictError('Only a notified obligation can be followed up');
+    await withTransaction(async (tx) => {
+      await this.move(this.repo.withDb(tx), o, 'COLLECTING', 'COLLECT', userId, { overdue_at: isOverdue(o.status, o.due_date) ? new Date() : null }, note);
+    });
+    this.audit(o, 'COLLECTING');
+    return this.get(organizationId, id);
+  }
+
+  private async decideEscalation(
+    organizationId: bigint,
+    actor: Actor,
+    o: { id: bigint; code: string; status: ObligationStatus },
+    decision: Decision,
+    comment?: string,
+  ): Promise<ObligationDetailView> {
+    const escalated = await withTransaction(async (tx) => {
+      const { outcome } = await this.approvals.decideForEntity(tx, ENTITY, o.id, {
+        organizationId,
+        actorId: actor.id,
+        permissions: actor.permissions,
+        decision,
+        comment,
+      });
+      const repo = this.repo.withDb(tx);
+      if (outcome === 'APPROVED') {
+        await this.move(repo, o, 'ESCALATED', 'ESCALATE', actor.id, {}, comment);
+        return true;
+      }
+      const action = outcome === 'RETURNED' ? 'ESCALATION_RETURNED' : 'REVIEW';
+      await repo.addHistory({ obligation_id: o.id, from_status: o.status, to_status: o.status, action, note: comment ?? null, actor_id: actor.id });
+      return false;
+    });
+    if (escalated) this.audit(o, 'ESCALATED');
+    return this.get(organizationId, o.id);
+  }
+
+  /**
+   * "ບັນທຶກຄຳຄັດຄ້ານ / ຂໍຜ່ອນຜັນ" (OBJ-1): the company's request goes to an OBJECTION approval;
+   * the obligation waits in OBJECTION and remembers where it came from.
+   */
+  async fileObjection(organizationId: bigint, userId: bigint, id: bigint, input: ObjectionInput): Promise<ObligationDetailView> {
+    const o = await this.load(organizationId, id);
+    if (!OBJECTABLE.includes(o.status)) throw new ConflictError(`A request cannot be filed in status ${o.status}`);
+    if (await this.hasPendingRequest(organizationId, id)) {
+      throw new ConflictError('Another request on this obligation is waiting for approval');
+    }
+    const amount = input.requested_amount !== undefined ? BigInt(input.requested_amount) : null;
+    if (amount !== null && amount > o.balance) throw new BadRequestError('The amount is more than the balance');
+    const newDue = input.new_due_date ? toDate(input.new_due_date) : null;
+    if (newDue && newDue < startOfTodayUtc()) throw new BadRequestError('The new due date cannot be in the past');
+
+    await withTransaction(async (tx) => {
+      const repo = this.repo.withDb(tx);
+      await repo.createObjection({
+        organization_id: organizationId,
+        obligation_id: o.id,
+        type: input.type,
+        reason: input.reason,
+        requested_amount: input.type === 'WAIVER' ? o.balance : amount,
+        new_due_date: newDue,
+        status: 'PENDING',
+        created_by: userId,
+      });
+      await this.approvals.start(tx, {
+        organizationId,
+        type: 'OBJECTION',
+        entityType: ENTITY,
+        entityId: id,
+        submittedBy: userId,
+      });
+      await this.move(repo, o, 'OBJECTION', 'FILE_OBJECTION', userId, { previous_status: o.status }, input.reason);
+    });
+    this.audit(o, 'OBJECTION');
+    return this.get(organizationId, id);
+  }
+
+  /**
+   * The head's decision on a request (OBJ-2 / OBJ-3).
+   *  - approved: take the amount off (waiver = the whole balance), move the due date if asked,
+   *    and send a fresh notice (NOTIFIED) — or CLOSE it when nothing is left to pay;
+   *  - returned (rejected): back to where it was, and collection carries on.
+   */
+  private async decideObjection(
+    organizationId: bigint,
+    actor: Actor,
+    o: Awaited<ReturnType<ObligationService['load']>>,
+    decision: Decision,
+    comment?: string,
+  ): Promise<ObligationDetailView> {
+    const to = await withTransaction(async (tx) => {
+      const { outcome } = await this.approvals.decideForEntity(tx, ENTITY, o.id, {
+        organizationId,
+        actorId: actor.id,
+        permissions: actor.permissions,
+        decision,
+        comment,
+      });
+      const repo = this.repo.withDb(tx);
+      if (outcome === 'ADVANCED') {
+        await repo.addHistory({ obligation_id: o.id, from_status: o.status, to_status: o.status, action: 'REVIEW', note: comment ?? null, actor_id: actor.id });
+        return null;
+      }
+      const req = await repo.findPendingObjection(o.id);
+      const now = new Date();
+      if (outcome === 'RETURNED') {
+        const back = o.previous_status ?? 'COLLECTING';
+        if (req) await repo.updateObjection(req.id, { status: 'REJECTED', decided_by: actor.id, decided_at: now, decision_note: comment ?? null });
+        await this.move(repo, o, back, 'OBJECTION_REJECTED', actor.id, { previous_status: null }, comment);
+        return back;
+      }
+      const takeOff = !req
+        ? 0n
+        : req.type === 'WAIVER'
+          ? o.balance
+          : req.type === 'EXTENSION'
+            ? 0n
+            : (req.requested_amount ?? 0n) > o.balance
+              ? o.balance
+              : (req.requested_amount ?? 0n);
+      const waived = o.waived_total + takeOff;
+      const balance = o.amount - waived - o.paid_total;
+      const next = balance <= 0n ? ('CLOSED' as const) : ('NOTIFIED' as const);
+      if (req) {
+        await repo.updateObjection(req.id, {
+          status: 'APPROVED',
+          approved_amount: takeOff > 0n ? takeOff : null,
+          decided_by: actor.id,
+          decided_at: now,
+          decision_note: comment ?? null,
+        });
+      }
+      await this.move(
+        repo,
+        o,
+        next,
+        'OBJECTION_APPROVED',
+        actor.id,
+        {
+          waived_total: waived,
+          balance: balance < 0n ? 0n : balance,
+          ...(req?.new_due_date ? { due_date: req.new_due_date } : {}),
+          previous_status: null,
+          overdue_at: null,
+          notified_at: now,
+          ...(next === 'CLOSED' ? { closed_at: now } : {}),
+        },
+        comment,
+      );
+      return next;
+    });
+    if (to) this.audit(o, to);
+    return this.get(organizationId, o.id);
+  }
+
+  private async hasPendingRequest(organizationId: bigint, id: bigint): Promise<boolean> {
+    const requests = await this.approvals.historyForEntity(organizationId, ENTITY, id);
+    return requests.some((a) => a.status === 'PENDING');
+  }
+
+  /** "ຂໍທວງຂັ້ນສູງ (ສົ່ງຂໍອະນຸມັດ)" — stays COLLECTING until the ESCALATION request is approved. */
+  async requestEscalation(organizationId: bigint, userId: bigint, id: bigint, note?: string): Promise<ObligationDetailView> {
+    const o = await this.load(organizationId, id);
+    if (!ESCALATABLE.includes(o.status)) throw new ConflictError('Only an obligation being followed up can be escalated');
+    if (await this.hasPendingRequest(organizationId, id)) {
+      throw new ConflictError('An escalation request is already waiting for approval');
+    }
+    await withTransaction(async (tx) => {
+      await this.approvals.start(tx, {
+        organizationId,
+        type: 'ESCALATION',
+        entityType: ENTITY,
+        entityId: id,
+        submittedBy: userId,
+      });
+      await this.repo.withDb(tx).addHistory({
+        obligation_id: o.id,
+        from_status: o.status,
+        to_status: o.status,
+        action: 'REQUEST_ESCALATION',
+        note: note ?? null,
+        actor_id: userId,
+      });
+    });
+    return this.get(organizationId, id);
+  }
+
+  /** Abandon a draft / returned obligation (kept for the record, out of every stage). */
+  async cancel(organizationId: bigint, userId: bigint, id: bigint, reason: string): Promise<ObligationDetailView> {
+    const o = await this.load(organizationId, id);
+    if (!CANCELLABLE.includes(o.status)) throw new ConflictError(`An obligation in status ${o.status} cannot be cancelled`);
+    await withTransaction(async (tx) => {
+      await this.move(this.repo.withDb(tx), o, 'CANCELLED', 'CANCEL', userId, { cancelled_reason: reason }, reason);
+    });
+    this.audit(o, 'CANCELLED');
+    return this.get(organizationId, id);
+  }
+}
+
+export const obligationService = new ObligationService();

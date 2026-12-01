@@ -151,7 +151,7 @@ describe('permission catalog integrity', () => {
     expect(bad).toEqual([]);
   });
 
-  it('ships the four base roles plus the three departments', () => {
+  it('ships the four base roles plus the five obligation-tracking roles', () => {
     expect(SYSTEM_ROLES.map((r) => r.name)).toEqual([
       'Owner',
       'Admin',
@@ -159,8 +159,22 @@ describe('permission catalog integrity', () => {
       'Member',
       'ຝ່າຍຕິດຕາມພັນທະ',
       'ຝ່າຍກວດກາ',
+      'ຫົວໜ້າ (ຜູ້ອະນຸມັດ)',
       'ຝ່າຍການເງິນ',
+      'ຜູ້ບໍລິຫານ',
     ]);
+  });
+
+  it('keeps reviewer and approver apart, and the executive read-only', () => {
+    const grants = (id: string) => {
+      const g = SYSTEM_ROLES.find((r) => r.id === id)?.grants;
+      return g === 'ALL' || !g ? [] : g;
+    };
+    expect(grants('role_inspection')).not.toContain('obligations.approve');
+    expect(grants('role_inspection')).not.toContain('projects.approve');
+    expect(grants('role_head')).not.toContain('obligations.review');
+    expect(grants('role_head')).not.toContain('projects.review');
+    expect(grants('role_executive').filter((c) => !c.endsWith('.read') && !c.startsWith('platform.'))).toEqual([]);
   });
 
   it('every department grant is a known permission code', () => {

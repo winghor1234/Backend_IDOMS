@@ -22,6 +22,9 @@ export const AUDIT_ENTITY = {
   // Obligation tracking (ລະບົບຕິດຕາມພັນທະ)
   COMPANY: 'company',
   PROJECT: 'project',
+  OBLIGATION: 'obligation',
+  PAYMENT: 'payment',
+  CERTIFICATE: 'certificate',
   APPROVAL_REQUEST: 'approval_request',
 
   // One outbound email or WhatsApp message. Audited only for the platform console's Retry —
@@ -47,6 +50,9 @@ const ENTITY_ROUTES: Partial<Record<AuditEntity, string>> = {
   [AUDIT_ENTITY.USER]: '/platform/users/:id',
   [AUDIT_ENTITY.COMPANY]: '/companies/:id',
   [AUDIT_ENTITY.PROJECT]: '/projects/:id',
+  [AUDIT_ENTITY.OBLIGATION]: '/obligations/:id',
+  [AUDIT_ENTITY.PAYMENT]: '/finance',
+  [AUDIT_ENTITY.CERTIFICATE]: '/certificates/:id',
 };
 
 /** The portal path for a record, or null when this type has no page of its own. */

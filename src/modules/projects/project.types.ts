@@ -37,6 +37,19 @@ export interface ProjectListItem {
   updated_at: string;
 }
 
+export interface ProjectScheduleView {
+  id: bigint;
+  frequency: string;
+  calc_method: string | null;
+  amount: string;
+  pay_channel: string | null;
+  notify_days: number | null;
+  notify_channels: string[];
+  plan_months: number | null;
+  pay_method: string | null;
+  bank: string | null;
+}
+
 export interface ProjectDetailView {
   id: bigint;
   code: string;
@@ -63,6 +76,8 @@ export interface ProjectDetailView {
   company: CompanyView;
   licenses: ProjectLicenseView[];
   documents: ProjectDocumentView[];
+  /** Sections 5 + 7 (the registration obligation schedule); null until either is saved. */
+  schedule: ProjectScheduleView | null;
   sections: Sections;
   missing_sections: SectionKey[];
   editable: boolean;

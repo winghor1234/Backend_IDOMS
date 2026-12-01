@@ -45,7 +45,9 @@ export async function seedInspection(
     });
     await prisma.companyContact.deleteMany({ where: { company_id: company.id } });
     await prisma.companyContact.create({
-      data: { organization_id: orgId, company_id: company.id, full_name: c.contact, position: c.position, phone: c.phone, whatsapp: c.phone, is_primary: true },
+      data: { organization_id: orgId, company_id: company.id, full_name: c.contact, position: c.position, phone: c.phone, whatsapp: c.phone,
+        // Demo address (`.test` never delivers) so the reminder email path has someone to write to.
+        email: `${s.code.toLowerCase()}@demo.test`, is_primary: true },
     });
 
     const approved = s.status === 'ACTIVE';

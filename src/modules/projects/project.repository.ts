@@ -14,6 +14,8 @@ const listInclude = {
 const detailInclude = {
   licenses: { where: { deleted_at: null }, orderBy: [{ type: 'asc' }, { id: 'asc' }] },
   documents: { where: { deleted_at: null }, orderBy: { id: 'asc' } },
+  // The registration schedule (sections 5 + 7) is the project's first live schedule.
+  schedules: { where: { deleted_at: null }, orderBy: { id: 'asc' }, take: 1 },
 } satisfies Prisma.ProjectInclude;
 
 export type ProjectListRow = Prisma.ProjectGetPayload<{ include: typeof listInclude }>;
@@ -108,6 +110,24 @@ export class ProjectRepository extends BaseRepository {
 
   removeDocument(docId: bigint) {
     return this.db.projectDocument.update({ where: { id: docId }, data: { deleted_at: new Date() } });
+  }
+
+  createSchedule(data: Prisma.ObligationScheduleUncheckedCreateInput) {
+    return this.db.obligationSchedule.create({ data });
+  }
+
+  updateSchedule(id: bigint, data: Prisma.ObligationScheduleUncheckedUpdateInput) {
+    return this.db.obligationSchedule.update({ where: { id }, data });
+  }
+
+  /** The obligation type matching a frequency (seeded codes MONTHLY / QUARTERLY / YEARLY), else the first. */
+  async typeForFrequency(organizationId: bigint, frequency: string) {
+    const types = await this.db.obligationType.findMany({
+      where: { organization_id: organizationId, is_active: true },
+      orderBy: [{ sort_order: 'asc' }, { id: 'asc' }],
+      select: { id: true, code: true, frequency: true },
+    });
+    return types.find((t) => t.frequency === frequency) ?? types[0] ?? null;
   }
 
   filesByIds(organizationId: bigint, ids: bigint[]) {

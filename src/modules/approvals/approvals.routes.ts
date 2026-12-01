@@ -1,9 +1,8 @@
-import { Router, type Request, type Response } from 'express';
-import { idOf } from '@/common/http/params';
+import { Router } from 'express';
 import { asyncHandler } from '@/common/utils/asyncHandler';
 import { authGuard, requirePermission, validate } from '@/common/middleware';
-import { approvalService } from '@/modules/approvals/approval.service';
-import { approvalIdParam, listApprovalsQuery, type ListApprovalsQuery } from '@/modules/approvals/approval.schema';
+import { approvalsController } from '@/modules/approvals/approvals.controller';
+import { approvalIdParam, listApprovalsQuery } from '@/modules/approvals/approval.schema';
 
 /**
  * Mounted at /api/v1/approvals — the shared queue (ໜ້າອະນຸມັດ). Read-only: decisions are made
@@ -11,22 +10,7 @@ import { approvalIdParam, listApprovalsQuery, type ListApprovalsQuery } from '@/
  */
 export const approvalsRoutes = Router();
 
-approvalsRoutes.get(
-  '/',
-  authGuard,
-  requirePermission('approvals.read'),
-  validate({ query: listApprovalsQuery }),
-  asyncHandler(async (req: Request, res: Response) => {
-    res.json(await approvalService.list(req.authContext!.organization.id, req.query as unknown as ListApprovalsQuery));
-  }),
-);
+const read = [authGuard, requirePermission('approvals.read')];
 
-approvalsRoutes.get(
-  '/:id',
-  authGuard,
-  requirePermission('approvals.read'),
-  validate({ params: approvalIdParam }),
-  asyncHandler(async (req: Request, res: Response) => {
-    res.json(await approvalService.get(req.authContext!.organization.id, idOf(req, 'id')));
-  }),
-);
+approvalsRoutes.get('/', ...read, validate({ query: listApprovalsQuery }), asyncHandler(approvalsController.list));
+approvalsRoutes.get('/:id', ...read, validate({ params: approvalIdParam }), asyncHandler(approvalsController.get));

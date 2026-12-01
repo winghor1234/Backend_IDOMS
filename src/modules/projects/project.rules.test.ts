@@ -42,10 +42,12 @@ describe('registration sections (prototype RSEC rules)', () => {
 });
 
 describe('project status', () => {
-  it('only DRAFT and RETURNED projects are editable', () => {
+  it('stays editable after submission and approval; only CLOSED is frozen', () => {
     expect(isEditable('DRAFT')).toBe(true);
     expect(isEditable('RETURNED')).toBe(true);
-    expect(isEditable('PENDING_REVIEW')).toBe(false);
-    expect(isEditable('ACTIVE')).toBe(false);
+    expect(isEditable('PENDING_REVIEW')).toBe(true);
+    expect(isEditable('ACTIVE')).toBe(true);
+    expect(isEditable('SUSPENDED')).toBe(true);
+    expect(isEditable('CLOSED')).toBe(false);
   });
 });

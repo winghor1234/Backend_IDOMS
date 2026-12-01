@@ -2,8 +2,8 @@ import type { ProjectStatus } from '@/generated/prisma/client';
 
 /**
  * Registration sections (BU-3). 1–4 are required to submit; 5–7 are optional at registration.
- * Section 5 (obligation & reminders) and 7 (price & payment) are filled by the obligations
- * module — they report `false` until that exists.
+ * Section 5 (obligation & reminders) and 7 (price & payment) live on the project's
+ * registration `ObligationSchedule` (see `ScheduleSettings`).
  */
 export const SECTION_KEYS = ['basic', 'location', 'contact', 'legal', 'obligation', 'documents', 'price'] as const;
 export type SectionKey = (typeof SECTION_KEYS)[number];
@@ -15,6 +15,17 @@ export interface SectionInput {
   contact: { full_name: string; phone: string | null } | null;
   licenses: Array<{ type: string; issued_date: Date | null; expiry_date: Date | null }>;
   documentCount: number;
+  schedule?: { amount: bigint; settings: ScheduleSettings } | null;
+}
+
+/** Sections 5 and 7, kept in `ObligationSchedule.calc_params` (frequency/amount are columns). */
+export interface ScheduleSettings {
+  pay_channel?: string;
+  notify_days?: number;
+  notify_channels?: string[];
+  plan_months?: number;
+  pay_method?: string;
+  bank?: string | null;
 }
 
 export type Sections = Record<SectionKey, boolean>;
@@ -26,9 +37,9 @@ export function sectionsOf(i: SectionInput): Sections {
     location: Boolean(i.project.province && i.project.district),
     contact: Boolean(i.contact?.full_name && i.contact.phone),
     legal: i.licenses.some((l) => l.type === 'BUSINESS_LICENSE' && l.issued_date && l.expiry_date),
-    obligation: false,
+    obligation: Boolean(i.schedule?.settings.notify_channels?.length),
     documents: i.documentCount > 0,
-    price: false,
+    price: Boolean(i.schedule && i.schedule.amount > 0n && i.schedule.settings.plan_months),
   };
 }
 
@@ -41,7 +52,9 @@ export function missingRequired(s: Sections): SectionKey[] {
  *   DRAFT ──submit──▶ PENDING_REVIEW ──approve (last step)──▶ ACTIVE
  *                          └──return──▶ RETURNED ──submit──▶ PENDING_REVIEW
  */
-export const EDITABLE: readonly ProjectStatus[] = ['DRAFT', 'RETURNED'];
+// The profile stays editable after submission (and after approval) — a finished section can
+// always be corrected; every change is audited. Only a CLOSED project is frozen.
+export const EDITABLE: readonly ProjectStatus[] = ['DRAFT', 'PENDING_REVIEW', 'RETURNED', 'ACTIVE', 'SUSPENDED'];
 export const SUBMITTABLE: readonly ProjectStatus[] = ['DRAFT', 'RETURNED'];
 export const DELETABLE: readonly ProjectStatus[] = ['DRAFT'];
 

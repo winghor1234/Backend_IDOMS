@@ -70,7 +70,7 @@ function toDetail(c: CompanyDetailRow): CompanyDetailView {
 
 /** ໜ່ວຍທຸລະກິດ — the legal company (unique TIN per org). Projects hang off it. */
 export class CompanyService {
-  constructor(private readonly repo: CompanyRepository = companyRepository) {}
+  constructor(private readonly repo: CompanyRepository = companyRepository) { }
 
   async list(organizationId: bigint, query: ListCompaniesQuery): Promise<Paginated<CompanyView>> {
     const [rows, total] = await this.repo.list(organizationId, query);

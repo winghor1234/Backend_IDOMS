@@ -17,6 +17,11 @@ import { platformAdminRoutes } from '@/modules/platform-admin/platform-admin.rou
 import { notifyHistoryRoutes } from '@/modules/notify-history/notify-history.routes';
 import { approvalsRoutes } from '@/modules/approvals/approvals.routes';
 import { companiesRoutes } from '@/modules/companies/companies.routes';
+import { obligationsRoutes } from '@/modules/obligations/obligations.routes';
+import { paymentsRoutes } from '@/modules/payments/payments.routes';
+import { certificatesRoutes, publicCertificatesRoutes } from '@/modules/certificates/certificates.routes';
+import { reportsRoutes } from '@/modules/reports/reports.routes';
+import { remindersRoutes } from '@/modules/reminders/reminders.routes';
 import { projectsRoutes } from '@/modules/projects/projects.routes';
 
 /**
@@ -201,6 +206,54 @@ export const API_RESOURCES: readonly ApiResource[] = [
     description: 'Project registration: create/link company, sections 1–6, documents, submit, approve/return.',
     auth: true,
     router: projectsRoutes,
+  },
+  {
+    path: '/obligations',
+    category: 'inspection',
+    label: 'Obligations',
+    description: 'ລາຍການພັນທະ: list by stage, create from a project, edit, submit, approve/return, follow up.',
+    auth: true,
+    router: obligationsRoutes,
+  },
+  {
+    path: '/payments',
+    category: 'inspection',
+    label: 'Payments',
+    description: 'ການເງິນ: verify queue, receipts, KPIs; verify (receipt + close) or ask for evidence.',
+    auth: true,
+    router: paymentsRoutes,
+  },
+  {
+    path: '/certificates',
+    category: 'inspection',
+    label: 'Certificates',
+    description: 'ໃບຢັ້ງຢືນ: ready list, prepare for a closed obligation, sign, revoke.',
+    auth: true,
+    router: certificatesRoutes,
+  },
+  {
+    path: '/reports',
+    category: 'inspection',
+    label: 'Reports',
+    description: 'ລາຍງານ: collection by sector / province, drill-down per group, Excel export.',
+    auth: true,
+    router: reportsRoutes,
+  },
+  {
+    path: '/reminders',
+    category: 'inspection',
+    label: 'Reminders',
+    description: 'ການແຈ້ງເຕືອນ: the reminder log of an obligation, and a manual check.',
+    auth: true,
+    router: remindersRoutes,
+  },
+  {
+    path: '/public/certificates',
+    category: 'inspection',
+    label: 'Certificate check',
+    description: 'Public: verify a certificate by the token in its QR code.',
+    auth: false,
+    router: publicCertificatesRoutes,
   },
   {
     path: '/approvals',

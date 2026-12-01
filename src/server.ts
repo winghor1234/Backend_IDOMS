@@ -14,6 +14,7 @@ import {
   stopNotifyResultsWorker,
 } from '@/infra/notify/notify.results.worker';
 import { startWebAuthnSweeper } from '@/modules/auth/webauthn/webauthn.sweeper';
+import { startReminderScheduler } from '@/modules/reminders/reminder.scheduler';
 
 const SHUTDOWN_TIMEOUT_MS = 15_000;
 
@@ -32,6 +33,10 @@ async function bootstrap(): Promise<void> {
   // Clears lapsed WebAuthn challenges. `/auth/webauthn/login/options` is unauthenticated and
   // writes a row per call, so the table would otherwise grow with every abandoned sign-in.
   startWebAuthnSweeper();
+
+  // Obligation reminders (30/15/7 days before due, on the due date, 1 day late) every 15
+  // minutes. Idempotent per reminder point, so every replica may run it.
+  startReminderScheduler();
 
   // Publishes outbox rows the request-path enqueue could not — a Redis blip, a slow
   // broker, a crash between COMMIT and enqueue. This is the half that turns "Redis was

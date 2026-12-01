@@ -86,7 +86,9 @@ describe('Service index (infra-free)', () => {
     const open = res.body.api.resources
       .filter((r: { auth: boolean }) => !r.auth)
       .map((r: { path: string }) => r.path);
-    expect(open).toEqual([`${API_PREFIX}/auth`, `${API_PREFIX}/system`]);
+    // `/public/certificates` is the QR-code check on a printed certificate: read-only, keyed by
+    // an unguessable token, and it hides unsigned certificates.
+    expect(open).toEqual([`${API_PREFIX}/auth`, `${API_PREFIX}/system`, `${API_PREFIX}/public/certificates`]);
   });
 
   it('keeps the legacy rel→path link map in sync with the enabled endpoints', async () => {

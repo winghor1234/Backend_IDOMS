@@ -1,9 +1,7 @@
-import { Router, type Request, type Response } from 'express';
-import { permissionCodesOf } from '@/access';
-import { idOf } from '@/common/http/params';
+import { Router } from 'express';
 import { asyncHandler } from '@/common/utils/asyncHandler';
 import { authGuard, requireAnyPermission, requirePermission, validate } from '@/common/middleware';
-import { projectService } from '@/modules/projects/project.service';
+import { projectsController } from '@/modules/projects/projects.controller';
 import {
   addDocumentSchema,
   createProjectSchema,
@@ -13,13 +11,9 @@ import {
   projectIdParam,
   putLicensesSchema,
   returnSchema,
+  scheduleSchema,
   updateProjectSchema,
-  type ListProjectsQuery,
 } from '@/modules/projects/project.schema';
-
-const orgOf = (req: Request): bigint => req.authContext!.organization.id;
-const userOf = (req: Request): bigint => req.authContext!.user.id;
-const actorOf = async (req: Request) => ({ id: userOf(req), permissions: await permissionCodesOf(req) });
 
 /**
  * Mounted at /api/v1/projects — project registration (ຂັ້ນຕອນທີ 1).
@@ -31,105 +25,54 @@ export const projectsRoutes = Router();
 
 const read = [authGuard, requirePermission('projects.read')];
 const manage = [authGuard, requirePermission('projects.manage')];
+const decide = [authGuard, requireAnyPermission('projects.review', 'projects.approve')];
 
-projectsRoutes.get(
-  '/',
-  ...read,
-  validate({ query: listProjectsQuery }),
-  asyncHandler(async (req: Request, res: Response) => {
-    res.json(await projectService.list(orgOf(req), userOf(req), req.query as unknown as ListProjectsQuery));
-  }),
-);
-
-projectsRoutes.post(
-  '/',
-  ...manage,
-  validate({ body: createProjectSchema }),
-  asyncHandler(async (req: Request, res: Response) => {
-    res.status(201).json(await projectService.create(orgOf(req), userOf(req), req.body));
-  }),
-);
-
-projectsRoutes.get(
-  '/:id',
-  ...read,
-  validate({ params: projectIdParam }),
-  asyncHandler(async (req: Request, res: Response) => {
-    res.json(await projectService.get(orgOf(req), idOf(req, 'id')));
-  }),
-);
-
+projectsRoutes.get('/', ...read, validate({ query: listProjectsQuery }), asyncHandler(projectsController.list));
+projectsRoutes.post('/', ...manage, validate({ body: createProjectSchema }), asyncHandler(projectsController.create));
+projectsRoutes.get('/:id', ...read, validate({ params: projectIdParam }), asyncHandler(projectsController.get));
 projectsRoutes.patch(
   '/:id',
   ...manage,
   validate({ params: projectIdParam, body: updateProjectSchema }),
-  asyncHandler(async (req: Request, res: Response) => {
-    res.json(await projectService.update(orgOf(req), userOf(req), idOf(req, 'id'), req.body));
-  }),
+  asyncHandler(projectsController.update),
 );
-
-projectsRoutes.delete(
-  '/:id',
-  ...manage,
-  validate({ params: projectIdParam }),
-  asyncHandler(async (req: Request, res: Response) => {
-    await projectService.remove(orgOf(req), userOf(req), idOf(req, 'id'));
-    res.status(204).send();
-  }),
-);
+projectsRoutes.delete('/:id', ...manage, validate({ params: projectIdParam }), asyncHandler(projectsController.remove));
 
 projectsRoutes.put(
   '/:id/licenses',
   ...manage,
   validate({ params: projectIdParam, body: putLicensesSchema }),
-  asyncHandler(async (req: Request, res: Response) => {
-    res.json(await projectService.putLicenses(orgOf(req), userOf(req), idOf(req, 'id'), req.body));
-  }),
+  asyncHandler(projectsController.putLicenses),
 );
-
+projectsRoutes.put(
+  '/:id/schedule',
+  ...manage,
+  validate({ params: projectIdParam, body: scheduleSchema }),
+  asyncHandler(projectsController.putSchedule),
+);
 projectsRoutes.post(
   '/:id/documents',
   ...manage,
   validate({ params: projectIdParam, body: addDocumentSchema }),
-  asyncHandler(async (req: Request, res: Response) => {
-    res.status(201).json(await projectService.addDocument(orgOf(req), userOf(req), idOf(req, 'id'), req.body));
-  }),
+  asyncHandler(projectsController.addDocument),
 );
-
 projectsRoutes.delete(
   '/:id/documents/:docId',
   ...manage,
   validate({ params: projectDocumentParam }),
-  asyncHandler(async (req: Request, res: Response) => {
-    res.json(await projectService.removeDocument(orgOf(req), idOf(req, 'id'), idOf(req, 'docId')));
-  }),
+  asyncHandler(projectsController.removeDocument),
 );
 
-projectsRoutes.post(
-  '/:id/submit',
-  ...manage,
-  validate({ params: projectIdParam }),
-  asyncHandler(async (req: Request, res: Response) => {
-    res.json(await projectService.submit(orgOf(req), userOf(req), idOf(req, 'id')));
-  }),
-);
-
+projectsRoutes.post('/:id/submit', ...manage, validate({ params: projectIdParam }), asyncHandler(projectsController.submit));
 projectsRoutes.post(
   '/:id/approve',
-  authGuard,
-  requireAnyPermission('projects.review', 'projects.approve'),
+  ...decide,
   validate({ params: projectIdParam, body: decisionSchema }),
-  asyncHandler(async (req: Request, res: Response) => {
-    res.json(await projectService.decide(orgOf(req), await actorOf(req), idOf(req, 'id'), 'APPROVE', req.body.comment));
-  }),
+  asyncHandler(projectsController.approve),
 );
-
 projectsRoutes.post(
   '/:id/return',
-  authGuard,
-  requireAnyPermission('projects.review', 'projects.approve'),
+  ...decide,
   validate({ params: projectIdParam, body: returnSchema }),
-  asyncHandler(async (req: Request, res: Response) => {
-    res.json(await projectService.decide(orgOf(req), await actorOf(req), idOf(req, 'id'), 'RETURN', req.body.comment));
-  }),
+  asyncHandler(projectsController.returnForFix),
 );

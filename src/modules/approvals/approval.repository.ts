@@ -106,6 +106,21 @@ export class ApprovalRepository extends BaseRepository {
       });
       for (const p of rows) labels.set(`project:${p.id}`, { title: p.company.name, ref: `${p.code} · ${p.name}` });
     }
+    const obligationIds = refs.filter((r) => r.entity_type === 'obligation').map((r) => r.entity_id);
+    if (obligationIds.length) {
+      const rows = await this.db.obligation.findMany({
+        where: { organization_id: organizationId, id: { in: obligationIds } },
+        select: {
+          id: true,
+          code: true,
+          obligation_type: { select: { name: true } },
+          project: { select: { company: { select: { name: true } } } },
+        },
+      });
+      for (const o of rows) {
+        labels.set(`obligation:${o.id}`, { title: o.project.company.name, ref: `${o.code} · ${o.obligation_type.name}` });
+      }
+    }
     return labels;
   }
 

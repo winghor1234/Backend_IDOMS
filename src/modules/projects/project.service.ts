@@ -13,15 +13,23 @@ import {
   type ProjectRepository,
   projectRepository,
 } from '@/modules/projects/project.repository';
-import { DELETABLE, isEditable, missingRequired, sectionsOf, SUBMITTABLE } from '@/modules/projects/project.rules';
+import {
+  DELETABLE,
+  isEditable,
+  missingRequired,
+  type ScheduleSettings,
+  sectionsOf,
+  SUBMITTABLE,
+} from '@/modules/projects/project.rules';
 import type {
   AddDocumentInput,
   CreateProjectInput,
   ListProjectsQuery,
   PutLicensesInput,
+  ScheduleInput,
   UpdateProjectInput,
 } from '@/modules/projects/project.schema';
-import type { ProjectDetailView, ProjectListItem } from '@/modules/projects/project.types';
+import type { ProjectDetailView, ProjectListItem, ProjectScheduleView } from '@/modules/projects/project.types';
 
 const ENTITY = 'project';
 const DAY_MS = 86_400_000;
@@ -43,6 +51,26 @@ function toListItem(p: ProjectListRow): ProjectListItem {
     company: p.company,
     license_expiry_date: isoDate(p.licenses[0]?.expiry_date ?? null),
     updated_at: p.updated_at.toISOString(),
+  };
+}
+
+const settingsOf = (raw: unknown): ScheduleSettings =>
+  raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as ScheduleSettings) : {};
+
+function toScheduleView(s: ProjectDetailRow['schedules'][number] | undefined): ProjectScheduleView | null {
+  if (!s) return null;
+  const p = settingsOf(s.calc_params);
+  return {
+    id: s.id,
+    frequency: s.frequency,
+    calc_method: s.calc_method,
+    amount: s.amount.toString(),
+    pay_channel: p.pay_channel ?? null,
+    notify_days: p.notify_days ?? null,
+    notify_channels: p.notify_channels ?? [],
+    plan_months: p.plan_months ?? null,
+    pay_method: p.pay_method ?? null,
+    bank: p.bank ?? null,
   };
 }
 
@@ -96,6 +124,7 @@ export class ProjectService {
       contact: contact ? { full_name: contact.full_name, phone: contact.phone } : null,
       licenses: p.licenses,
       documentCount: p.documents.length,
+      schedule: p.schedules[0] ? { amount: p.schedules[0].amount, settings: settingsOf(p.schedules[0].calc_params) } : null,
     });
     const { contacts: _c, projects: _p, ...companyView } = company;
     return {
@@ -143,6 +172,7 @@ export class ProjectService {
           created_at: d.created_at.toISOString(),
         };
       }),
+      schedule: toScheduleView(p.schedules[0]),
       sections,
       missing_sections: missingRequired(sections),
       editable: isEditable(p.status),
@@ -233,6 +263,49 @@ export class ProjectService {
         })),
       );
       await repo.update(id, { updated_by: userId });
+    });
+    return this.get(organizationId, id);
+  }
+
+  /**
+   * Sections 5 + 7 — upsert the project's registration schedule. Frequency and amount are
+   * columns (the obligations module reads them); the rest goes to `calc_params`.
+   */
+  async putSchedule(organizationId: bigint, userId: bigint, id: bigint, input: ScheduleInput): Promise<ProjectDetailView> {
+    const p = await this.load(organizationId, id, { editable: true });
+    const current = p.schedules[0];
+    const frequency = input.frequency ?? current?.frequency ?? 'MONTHLY';
+    const type = await this.repo.typeForFrequency(organizationId, frequency);
+    if (!type) throw new BadRequestError('No obligation type is configured for this organization');
+
+    const { frequency: _f, calc_method, amount, ...settings } = input;
+    const merged: ScheduleSettings = { ...settingsOf(current?.calc_params), ...settings };
+    const data = {
+      frequency,
+      obligation_type_id: type.id,
+      ...(calc_method !== undefined ? { calc_method } : {}),
+      ...(amount !== undefined ? { amount: BigInt(amount) } : {}),
+      calc_params: merged as object,
+      updated_by: userId,
+    };
+    if (current) {
+      await this.repo.updateSchedule(current.id, data);
+    } else {
+      await this.repo.createSchedule({
+        organization_id: organizationId,
+        project_id: id,
+        start_date: p.start_date ?? new Date(new Date().toISOString().slice(0, 10)),
+        amount: 0n,
+        created_by: userId,
+        ...data,
+      });
+    }
+    recordAudit({
+      action: AuditAction.UPDATE,
+      entityType: AUDIT_ENTITY.PROJECT,
+      entityId: id,
+      entityLabel: `${p.code} ${p.name}`,
+      after: { schedule: input as Record<string, unknown> },
     });
     return this.get(organizationId, id);
   }

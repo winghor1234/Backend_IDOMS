@@ -1104,6 +1104,7 @@ enum ReminderChannel {
   EMAIL
   SMS
   WHATSAPP
+  APP // in-app notification to the tracking staff (recipient = "staff")
 }
 
 enum DeliveryStatus {
@@ -1377,6 +1378,7 @@ model Obligation {
   collection      CollectionAction[]
   objections      Objection[]
   allocations     PaymentAllocation[]
+  certificates    Certificate[]
 
   @@unique([organization_id, code])
   /// One cycle per schedule per period — makes the generate job safe to re-run.
@@ -1556,11 +1558,17 @@ model PaymentAllocation {
 
 /// ໃບຢັ້ງຢືນ — code CT-YYYY-NNNN. `verify_token` goes in the QR code so anyone can
 /// check authenticity on a public page.
+/// One per CLOSED obligation (prototype `certV`): tracking prepares it (PENDING_SIGN), the head
+/// signs it (ISSUED). A REVOKED one frees the obligation for a new certificate.
 model Certificate {
   id              BigInt            @id @default(autoincrement())
   organization_id BigInt
   code            String            @db.VarChar(32)
   project_id      BigInt
+  obligation_id   BigInt?
+  /// Snapshot at preparation: what was paid, and the receipt(s) it was paid with.
+  amount          BigInt            @default(0)
+  receipt_no      String?           @db.VarChar(200)
   period_start    DateTime          @db.Date
   period_end      DateTime          @db.Date
   status          CertificateStatus @default(DRAFT)
@@ -1574,10 +1582,13 @@ model Certificate {
   created_at DateTime @default(now())
   updated_at DateTime @default(now()) @updatedAt
 
-  project Project @relation(fields: [project_id], references: [id], onDelete: Restrict)
+  project    Project     @relation(fields: [project_id], references: [id], onDelete: Restrict)
+  obligation Obligation? @relation(fields: [obligation_id], references: [id], onDelete: Restrict)
 
   @@unique([organization_id, code])
   @@index([project_id])
+  @@index([obligation_id])
+  @@index([organization_id, status])
   @@map("certificate")
 }
 
