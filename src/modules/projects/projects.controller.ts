@@ -1,12 +1,8 @@
 import type { Request, Response } from 'express';
-import { permissionCodesOf } from '@/access';
+import { orgOf, userOf } from '@/common/http/auth-context';
 import { idOf } from '@/common/http/params';
 import { projectService } from '@/modules/projects/project.service';
 import type { ListProjectsQuery } from '@/modules/projects/project.schema';
-
-const orgOf = (req: Request): bigint => req.authContext!.organization.id;
-const userOf = (req: Request): bigint => req.authContext!.user.id;
-const actorOf = async (req: Request) => ({ id: userOf(req), permissions: await permissionCodesOf(req) });
 
 export const projectsController = {
   /** GET /projects */
@@ -58,15 +54,5 @@ export const projectsController = {
   /** POST /projects/:id/submit */
   async submit(req: Request, res: Response): Promise<void> {
     res.json(await projectService.submit(orgOf(req), userOf(req), idOf(req, 'id')));
-  },
-
-  /** POST /projects/:id/approve — the service checks which step the caller may decide. */
-  async approve(req: Request, res: Response): Promise<void> {
-    res.json(await projectService.decide(orgOf(req), await actorOf(req), idOf(req, 'id'), 'APPROVE', req.body.comment));
-  },
-
-  /** POST /projects/:id/return */
-  async returnForFix(req: Request, res: Response): Promise<void> {
-    res.json(await projectService.decide(orgOf(req), await actorOf(req), idOf(req, 'id'), 'RETURN', req.body.comment));
   },
 };

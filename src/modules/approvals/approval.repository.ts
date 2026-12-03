@@ -124,10 +124,6 @@ export class ApprovalRepository extends BaseRepository {
     return labels;
   }
 
-  userNames(ids: bigint[]) {
-    if (!ids.length) return Promise.resolve([]);
-    return this.db.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, email: true } });
-  }
 }
 
 export const approvalRepository = new ApprovalRepository();

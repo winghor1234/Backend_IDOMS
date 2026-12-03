@@ -1,4 +1,13 @@
-import { defaultPeriod, isEditable, isOverdue, periodKeyOf, stageOf } from '@/modules/obligations/obligation.rules';
+import {
+  currentCycle,
+  cycleAmount,
+  cycleFrom,
+  dayAfter,
+  isEditable,
+  isOverdue,
+  periodKeyOf,
+  stageOf,
+} from '@/modules/obligations/obligation.rules';
 
 describe('obligation rules', () => {
   it('maps every status to the prototype pipeline stage', () => {
@@ -29,11 +38,29 @@ describe('obligation rules', () => {
     expect(isOverdue('NOTIFIED', new Date('2026-11-30T00:00:00Z'), today)).toBe(false);
   });
 
-  it('defaults to this month, due on the type day of next month (clamped)', () => {
-    const p = defaultPeriod(new Date('2026-01-20T00:00:00Z'), 31);
-    expect(p.start.toISOString().slice(0, 10)).toBe('2026-01-01');
-    expect(p.end.toISOString().slice(0, 10)).toBe('2026-01-31');
-    expect(p.due.toISOString().slice(0, 10)).toBe('2026-02-28');
+  const day = (d: Date) => d.toISOString().slice(0, 10);
+  const cycle = (c: { start: Date; end: Date; due: Date }) => [day(c.start), day(c.end), day(c.due)];
+
+  it('the current month, due on the type day of next month (clamped)', () => {
+    expect(cycle(currentCycle(new Date('2026-01-20T00:00:00Z'), 'MONTHLY', 31))).toEqual(['2026-01-01', '2026-01-31', '2026-02-28']);
     expect(periodKeyOf(new Date('2026-11-30T00:00:00Z'))).toBe('2611');
+  });
+
+  it('quarters and years follow the calendar', () => {
+    expect(cycle(currentCycle(new Date('2026-08-10T00:00:00Z'), 'QUARTERLY', 15))).toEqual(['2026-07-01', '2026-09-30', '2026-10-15']);
+    expect(cycle(currentCycle(new Date('2026-08-10T00:00:00Z'), 'YEARLY', 15))).toEqual(['2026-01-01', '2026-12-31', '2027-01-15']);
+  });
+
+  it('chains cycles across a year end', () => {
+    const dec = currentCycle(new Date('2026-12-05T00:00:00Z'), 'MONTHLY', 15);
+    const next = cycleFrom(dayAfter(dec.end), 'MONTHLY', 15);
+    expect(cycle(next)).toEqual(['2027-01-01', '2027-01-31', '2027-02-15']);
+    expect(cycle(cycleFrom(dayAfter(next.end), 'QUARTERLY', 15))).toEqual(['2027-02-01', '2027-04-30', '2027-05-15']);
+  });
+
+  it('a cycle owes the monthly amount once per month', () => {
+    expect(cycleAmount(5_000_000n, 'MONTHLY')).toBe(5_000_000n);
+    expect(cycleAmount(5_000_000n, 'QUARTERLY')).toBe(15_000_000n);
+    expect(cycleAmount(5_000_000n, 'YEARLY')).toBe(60_000_000n);
   });
 });

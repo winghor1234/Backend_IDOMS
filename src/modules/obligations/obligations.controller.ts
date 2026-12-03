@@ -1,12 +1,11 @@
 import type { Request, Response } from 'express';
+import { orgOf, userOf } from '@/common/http/auth-context';
 import { permissionCodesOf } from '@/access';
 import { idOf } from '@/common/http/params';
 import { obligationService } from '@/modules/obligations/obligation.service';
 import type { ListObligationsQuery } from '@/modules/obligations/obligation.schema';
 import { paymentService } from '@/modules/payments/payment.service';
 
-const orgOf = (req: Request): bigint => req.authContext!.organization.id;
-const userOf = (req: Request): bigint => req.authContext!.user.id;
 const actorOf = async (req: Request) => ({ id: userOf(req), permissions: await permissionCodesOf(req) });
 
 export const obligationsController = {

@@ -4,6 +4,8 @@ import { AUDIT_ENTITY, recordAudit } from '@/common/audit';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '@/common/errors';
 import { formatDocumentNo, nextDocumentNo } from '@/common/sequence/document-number';
 import { paginate, type Paginated } from '@/common/utils/pagination';
+import { isoDate, parseDate, todayUtc } from '@/common/utils/date-only';
+import { actorNames } from '@/common/people/actor-name.repository';
 import { withTransaction } from '@/infra/prisma';
 import { approvalService, type ApprovalService } from '@/modules/approvals/approval.service';
 import { type ObligationRepository, obligationRepository } from '@/modules/obligations/obligation.repository';
@@ -12,8 +14,6 @@ import { type PaymentRepository, type PaymentRow, paymentRepository } from '@/mo
 import type { ListPaymentsQuery, RecordPaymentInput } from '@/modules/payments/payment.schema';
 import type { FinanceSummary, PaymentView } from '@/modules/payments/payment.types';
 
-const isoDate = (d: Date): string => d.toISOString().slice(0, 10);
-const today = (): Date => new Date(`${isoDate(new Date())}T00:00:00.000Z`);
 const joinNote = (...parts: (string | null | undefined)[]): string | null => parts.filter(Boolean).join(' · ') || null;
 
 /**
@@ -49,10 +49,7 @@ export class PaymentService {
   }
 
   private async toViews(rows: PaymentRow[]): Promise<PaymentView[]> {
-    const ids = [...new Set(rows.flatMap((p) => [p.created_by, p.verified_by]).filter((v): v is bigint => v !== null))];
-    const users = await this.repo.userNames(ids);
-    const nameOf = new Map(users.map((u) => [u.id.toString(), u.name || u.email]));
-    const who = (id: bigint | null) => (id ? { id, name: nameOf.get(id.toString()) ?? '—' } : null);
+    const who = await actorNames.lookup(rows.flatMap((p) => [p.created_by, p.verified_by]));
     return rows.map((p) => ({
       id: p.id,
       code: p.code,
@@ -95,8 +92,8 @@ export class PaymentService {
     const amount = input.amount !== undefined ? BigInt(input.amount) : o.balance;
     if (amount <= 0n) throw new BadRequestError('Nothing is left to pay on this obligation');
     if (amount > o.balance) throw new BadRequestError('The amount is more than the balance');
-    const paidDate = input.paid_date ? new Date(`${input.paid_date}T00:00:00.000Z`) : today();
-    if (paidDate > today()) throw new BadRequestError('The payment date cannot be in the future');
+    const paidDate = input.paid_date ? parseDate(input.paid_date) : todayUtc();
+    if (paidDate > todayUtc()) throw new BadRequestError('The payment date cannot be in the future');
 
     const payment = await withTransaction(async (tx) => {
       const repo = this.repo.withDb(tx);

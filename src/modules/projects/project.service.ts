@@ -1,11 +1,12 @@
-import type { ProjectStatus } from '@/generated/prisma/client';
+import type { Frequency, ProjectStatus } from '@/generated/prisma/client';
+import { currentCycle, dayAfter } from '@/modules/obligations/obligation.rules';
 import { AuditAction } from '@/generated/prisma/client';
 import { AUDIT_ENTITY, recordAudit } from '@/common/audit';
 import { BadRequestError, ConflictError, IncompleteSectionsError, NotFoundError } from '@/common/errors';
 import { formatDocumentNo, nextDocumentNo } from '@/common/sequence/document-number';
+import { isoDate, parseDate, todayUtc } from '@/common/utils/date-only';
 import { paginate, type Paginated } from '@/common/utils/pagination';
 import { withTransaction } from '@/infra/prisma';
-import { approvalService, type ApprovalService, type Decision } from '@/modules/approvals/approval.service';
 import { companyService, type CompanyService } from '@/modules/companies/company.service';
 import {
   type ProjectDetailRow,
@@ -31,12 +32,12 @@ import type {
 } from '@/modules/projects/project.schema';
 import type { ProjectDetailView, ProjectListItem, ProjectScheduleView } from '@/modules/projects/project.types';
 
-const ENTITY = 'project';
 const DAY_MS = 86_400_000;
 
-const isoDate = (d: Date | null): string | null => (d ? d.toISOString().slice(0, 10) : null);
-const toDate = (s: string | null | undefined): Date | null | undefined =>
-  s === undefined ? undefined : s === null ? null : new Date(`${s}T00:00:00.000Z`);
+const isoDateOrNull = (d: Date | null): string | null => (d ? isoDate(d) : null);
+/** `undefined` = leave as is, `null` = clear, a string = set. */
+const parseOptionalDate = (s: string | null | undefined): Date | null | undefined =>
+  s === undefined ? undefined : s === null ? null : parseDate(s);
 
 function toListItem(p: ProjectListRow): ProjectListItem {
   return {
@@ -49,7 +50,7 @@ function toListItem(p: ProjectListRow): ProjectListItem {
     capacity_value: p.capacity_value?.toString() ?? null,
     capacity_unit: p.capacity_unit,
     company: p.company,
-    license_expiry_date: isoDate(p.licenses[0]?.expiry_date ?? null),
+    license_expiry_date: isoDateOrNull(p.licenses[0]?.expiry_date ?? null),
     updated_at: p.updated_at.toISOString(),
   };
 }
@@ -71,7 +72,23 @@ function toScheduleView(s: ProjectDetailRow['schedules'][number] | undefined): P
     plan_months: p.plan_months ?? null,
     pay_method: p.pay_method ?? null,
     bank: p.bank ?? null,
+    auto_generate: s.is_active,
+    next_cycle_start: s.last_generated_to ? isoDate(dayAfter(s.last_generated_to)) : null,
   };
+}
+
+/**
+ * Resuming paused cycles continues from the CURRENT cycle: the cycles that passed while paused
+ * are skipped, not billed in one burst.
+ */
+function resumeFrom(
+  current: { is_active: boolean; last_generated_to: Date | null } | undefined,
+  autoGenerate: boolean | undefined,
+  frequency: Frequency,
+) {
+  if (!autoGenerate || !current || current.is_active || !current.last_generated_to) return {};
+  const skipTo = new Date(currentCycle(new Date(), frequency, 1).start.getTime() - 86_400_000);
+  return skipTo > current.last_generated_to ? { last_generated_to: skipTo } : {};
 }
 
 /** Converts the date strings of a section 1/2 patch into Date columns. */
@@ -79,20 +96,19 @@ function projectData(input: UpdateProjectInput) {
   const { start_date, end_date, ...rest } = input;
   return {
     ...rest,
-    ...(start_date !== undefined ? { start_date: toDate(start_date) } : {}),
-    ...(end_date !== undefined ? { end_date: toDate(end_date) } : {}),
+    ...(start_date !== undefined ? { start_date: parseOptionalDate(start_date) } : {}),
+    ...(end_date !== undefined ? { end_date: parseOptionalDate(end_date) } : {}),
   };
 }
 
 /**
  * Project registration (ຂັ້ນຕອນທີ 1): search → link or create company → fill sections →
- * submit → reviewer → approver → ACTIVE. Obligations attach to ACTIVE projects.
+ * save (submit) → ACTIVE. Obligations attach to ACTIVE projects.
  */
 export class ProjectService {
   constructor(
     private readonly repo: ProjectRepository = projectRepository,
     private readonly companies: CompanyService = companyService,
-    private readonly approvals: ApprovalService = approvalService,
   ) {}
 
   async list(organizationId: bigint, userId: bigint, query: ListProjectsQuery): Promise<Paginated<ProjectListItem>> {
@@ -111,10 +127,9 @@ export class ProjectService {
   }
 
   private async toDetail(organizationId: bigint, p: ProjectDetailRow): Promise<ProjectDetailView> {
-    const [company, files, history] = await Promise.all([
+    const [company, files] = await Promise.all([
       this.companies.get(organizationId, p.company_id),
       this.repo.filesByIds(organizationId, p.documents.map((d) => d.file_id)),
-      this.approvals.historyForEntity(organizationId, ENTITY, p.id),
     ]);
     const fileById = new Map(files.map((f) => [f.id.toString(), f]));
     const contact = company.primary_contact;
@@ -141,8 +156,8 @@ export class ProjectService {
       address: p.address,
       latitude: p.latitude?.toString() ?? null,
       longitude: p.longitude?.toString() ?? null,
-      start_date: isoDate(p.start_date),
-      end_date: isoDate(p.end_date),
+      start_date: isoDateOrNull(p.start_date),
+      end_date: isoDateOrNull(p.end_date),
       description: p.description,
       special_conditions: p.special_conditions,
       approved_by: p.approved_by,
@@ -156,8 +171,8 @@ export class ProjectService {
         type: l.type,
         number: l.number,
         issued_by: l.issued_by,
-        issued_date: isoDate(l.issued_date),
-        expiry_date: isoDate(l.expiry_date),
+        issued_date: isoDateOrNull(l.issued_date),
+        expiry_date: isoDateOrNull(l.expiry_date),
       })),
       documents: p.documents.map((d) => {
         const f = fileById.get(d.file_id.toString());
@@ -176,8 +191,6 @@ export class ProjectService {
       sections,
       missing_sections: missingRequired(sections),
       editable: isEditable(p.status),
-      approval: history.find((h) => h.status === 'PENDING') ?? null,
-      approval_history: history,
     };
   }
 
@@ -258,8 +271,8 @@ export class ProjectService {
           type: l.type,
           number: l.number,
           issued_by: l.issued_by ?? null,
-          issued_date: toDate(l.issued_date) ?? null,
-          expiry_date: toDate(l.expiry_date) ?? null,
+          issued_date: parseOptionalDate(l.issued_date) ?? null,
+          expiry_date: parseOptionalDate(l.expiry_date) ?? null,
         })),
       );
       await repo.update(id, { updated_by: userId });
@@ -278,13 +291,15 @@ export class ProjectService {
     const type = await this.repo.typeForFrequency(organizationId, frequency);
     if (!type) throw new BadRequestError('No obligation type is configured for this organization');
 
-    const { frequency: _f, calc_method, amount, ...settings } = input;
+    const { frequency: _f, calc_method, amount, auto_generate, ...settings } = input;
     const merged: ScheduleSettings = { ...settingsOf(current?.calc_params), ...settings };
     const data = {
       frequency,
       obligation_type_id: type.id,
       ...(calc_method !== undefined ? { calc_method } : {}),
       ...(amount !== undefined ? { amount: BigInt(amount) } : {}),
+      ...(auto_generate !== undefined ? { is_active: auto_generate } : {}),
+      ...resumeFrom(current, auto_generate, frequency),
       calc_params: merged as object,
       updated_by: userId,
     };
@@ -294,7 +309,7 @@ export class ProjectService {
       await this.repo.createSchedule({
         organization_id: organizationId,
         project_id: id,
-        start_date: p.start_date ?? new Date(new Date().toISOString().slice(0, 10)),
+        start_date: p.start_date ?? todayUtc(),
         amount: 0n,
         created_by: userId,
         ...data,
@@ -341,7 +356,7 @@ export class ProjectService {
     recordAudit({ action: AuditAction.DELETE, entityType: AUDIT_ENTITY.PROJECT, entityId: id, entityLabel: `${p.code} ${p.name}` });
   }
 
-  /** BU-11: sections 1–4 complete → PENDING_REVIEW + an approval request (proposer = submitter). */
+  /** BU-11: sections 1–4 complete → ACTIVE straight away (registration needs no approval). */
   async submit(organizationId: bigint, userId: bigint, id: bigint): Promise<ProjectDetailView> {
     const detail = await this.get(organizationId, id);
     if (!SUBMITTABLE.includes(detail.status as ProjectStatus)) {
@@ -350,62 +365,14 @@ export class ProjectService {
     if (detail.missing_sections.length) {
       throw new IncompleteSectionsError('Complete sections 1–4 before submitting', { missing_sections: detail.missing_sections });
     }
-    await withTransaction(async (tx) => {
-      await this.approvals.start(tx, {
-        organizationId,
-        type: 'PROJECT_REGISTER',
-        entityType: ENTITY,
-        entityId: id,
-        submittedBy: userId,
-      });
-      await this.repo.withDb(tx).update(id, { status: 'PENDING_REVIEW', updated_by: userId });
-    });
+    await this.repo.update(id, { status: 'ACTIVE', approved_by: userId, approved_at: new Date(), updated_by: userId });
     recordAudit({
       action: AuditAction.UPDATE,
       entityType: AUDIT_ENTITY.PROJECT,
       entityId: id,
       entityLabel: `${detail.code} ${detail.name}`,
-      changes: [{ field: 'status', from: detail.status, to: 'PENDING_REVIEW' }],
+      changes: [{ field: 'status', from: detail.status, to: 'ACTIVE' }],
     });
-    return this.get(organizationId, id);
-  }
-
-  /** Reviewer / approver decision. The LAST approval activates the project; a return reopens it. */
-  async decide(
-    organizationId: bigint,
-    actor: { id: bigint; permissions: readonly string[] },
-    id: bigint,
-    decision: Decision,
-    comment?: string,
-  ): Promise<ProjectDetailView> {
-    const p = await this.load(organizationId, id);
-    if (p.status !== 'PENDING_REVIEW') throw new ConflictError('This project is not waiting for approval');
-    const outcome = await withTransaction(async (tx) => {
-      const { outcome } = await this.approvals.decideForEntity(tx, ENTITY, id, {
-        organizationId,
-        actorId: actor.id,
-        permissions: actor.permissions,
-        decision,
-        comment,
-      });
-      const repo = this.repo.withDb(tx);
-      if (outcome === 'APPROVED') {
-        await repo.update(id, { status: 'ACTIVE', approved_by: actor.id, approved_at: new Date(), updated_by: actor.id });
-      } else if (outcome === 'RETURNED') {
-        await repo.update(id, { status: 'RETURNED', updated_by: actor.id });
-      }
-      return outcome;
-    });
-    const to = outcome === 'APPROVED' ? 'ACTIVE' : outcome === 'RETURNED' ? 'RETURNED' : null;
-    if (to) {
-      recordAudit({
-        action: AuditAction.UPDATE,
-        entityType: AUDIT_ENTITY.PROJECT,
-        entityId: id,
-        entityLabel: `${p.code} ${p.name}`,
-        changes: [{ field: 'status', from: p.status, to }],
-      });
-    }
     return this.get(organizationId, id);
   }
 }

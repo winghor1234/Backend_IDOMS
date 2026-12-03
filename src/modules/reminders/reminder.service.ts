@@ -2,6 +2,7 @@ import type { DeliveryStatus, ReminderChannel } from '@/generated/prisma/client'
 import { env } from '@/config/env';
 import { logger } from '@/config/logger';
 import { NotFoundError } from '@/common/errors';
+import { todayUtc } from '@/common/utils/date-only';
 import { getMailProvider } from '@/infra/mail';
 import { sendGeneric } from '@/infra/notify/notify.email';
 import { sendWhatsAppText } from '@/infra/notify/notify.whatsapp';
@@ -45,8 +46,6 @@ export interface ReminderView {
   created_at: string;
 }
 
-const todayUtc = (now: Date) => new Date(`${now.toISOString().slice(0, 10)}T00:00:00.000Z`);
-
 interface Settings {
   notify_days?: number;
   notify_channels?: unknown;
@@ -69,7 +68,7 @@ export class ReminderService {
   constructor(private readonly repo: ReminderRepository = reminderRepository) {}
 
   async run(opts: { now?: Date; obligationId?: bigint } = {}): Promise<ReminderRunResult> {
-    const today = todayUtc(opts.now ?? new Date());
+    const today = todayUtc(opts.now);
     const rows = await this.repo.candidates(REMINDABLE, opts.obligationId);
     const result: ReminderRunResult = { checked: rows.length, sent: 0, skipped: 0, failed: 0 };
     const staffCache = new Map<string, bigint[]>();

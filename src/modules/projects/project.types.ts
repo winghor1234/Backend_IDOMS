@@ -1,4 +1,3 @@
-import type { ApprovalRequestView } from '@/modules/approvals/approval.types';
 import type { CompanyView } from '@/modules/companies/company.types';
 import type { SectionKey, Sections } from '@/modules/projects/project.rules';
 
@@ -48,6 +47,10 @@ export interface ProjectScheduleView {
   plan_months: number | null;
   pay_method: string | null;
   bank: string | null;
+  /** Automatic cycles on (not paused). */
+  auto_generate: boolean;
+  /** The next automatic cycle's first day; null until the first obligation is approved. */
+  next_cycle_start: string | null;
 }
 
 export interface ProjectDetailView {
@@ -81,6 +84,4 @@ export interface ProjectDetailView {
   sections: Sections;
   missing_sections: SectionKey[];
   editable: boolean;
-  approval: ApprovalRequestView | null;
-  approval_history: ApprovalRequestView[];
 }

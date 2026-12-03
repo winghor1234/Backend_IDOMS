@@ -1,4 +1,4 @@
-import type { ObligationStatus } from '@/generated/prisma/client';
+import type { Frequency, ObligationStatus } from '@/generated/prisma/client';
 
 /**
  * The six stages of the prototype pipeline (ຂັ້ນຕອນຂອງພັນທະ). Each status sits in one stage;
@@ -40,16 +40,43 @@ export function isOverdue(status: ObligationStatus, dueDate: Date, today = new D
   return OPEN.includes(status) && dueDate < day;
 }
 
-/** The current calendar month as a period, due on `dueDay` of the following month. */
-export function defaultPeriod(today: Date, dueDay: number): { start: Date; end: Date; due: Date } {
-  const y = today.getUTCFullYear();
-  const m = today.getUTCMonth();
-  const start = new Date(Date.UTC(y, m, 1));
-  const end = new Date(Date.UTC(y, m + 1, 0));
-  const lastOfNext = new Date(Date.UTC(y, m + 2, 0)).getUTCDate();
-  const due = new Date(Date.UTC(y, m + 1, Math.min(Math.max(dueDay, 1), lastOfNext)));
-  return { start, end, due };
+/** Months in one collection cycle (section 5 "ຮອບວຽນການເກັບ"). ONE_TIME never repeats. */
+export const CYCLE_MONTHS: Record<Frequency, number> = { MONTHLY: 1, QUARTERLY: 3, YEARLY: 12, ONE_TIME: 1 };
+
+export interface Cycle {
+  start: Date;
+  end: Date;
+  due: Date;
 }
+
+/**
+ * The cycle starting on `start` (the 1st of a month): its last day, and its due date —
+ * `dueDay` of the month after it ends, clamped to that month's length.
+ */
+export function cycleFrom(start: Date, frequency: Frequency, dueDay: number): Cycle {
+  const y = start.getUTCFullYear();
+  const after = start.getUTCMonth() + CYCLE_MONTHS[frequency];
+  const lastOfDueMonth = new Date(Date.UTC(y, after + 1, 0)).getUTCDate();
+  return {
+    start,
+    end: new Date(Date.UTC(y, after, 0)),
+    due: new Date(Date.UTC(y, after, Math.min(Math.max(dueDay, 1), lastOfDueMonth))),
+  };
+}
+
+/** The calendar month / quarter / year that `today` falls in. */
+export function currentCycle(today: Date, frequency: Frequency, dueDay: number): Cycle {
+  const months = CYCLE_MONTHS[frequency];
+  const firstMonth = Math.floor(today.getUTCMonth() / months) * months;
+  return cycleFrom(new Date(Date.UTC(today.getUTCFullYear(), firstMonth, 1)), frequency, dueDay);
+}
+
+/** The day after a cycle ends = the next cycle's start. */
+export const dayAfter = (d: Date): Date => new Date(d.getTime() + 86_400_000);
+
+/** Section 7 holds the amount PER MONTH; a cycle owes it once per month it spans. */
+export const cycleAmount = (perMonth: bigint, frequency: Frequency): bigint =>
+  perMonth * BigInt(CYCLE_MONTHS[frequency]);
 
 /** `2026-11-30` → `2611` (the OB-YYMM-NNNN period key). */
 export const periodKeyOf = (d: Date): string =>

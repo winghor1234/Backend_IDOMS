@@ -1,9 +1,8 @@
 import type { Request, Response } from 'express';
+import { orgOf } from '@/common/http/auth-context';
 import { sendXlsx } from '@/common/utils/xlsx';
 import { reportService } from '@/modules/reports/report.service';
 import type { CollectionDetailQuery, CollectionQuery } from '@/modules/reports/report.schema';
-
-const orgOf = (req: Request): bigint => req.authContext!.organization.id;
 
 export const reportsController = {
   /** GET /reports/collection — grouped by sector or province. */

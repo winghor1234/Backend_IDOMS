@@ -1,5 +1,4 @@
 import type { DeliveryStatus, ObligationStatus, Prisma, ReminderChannel } from '@/generated/prisma/client';
-import { isUniqueViolation } from '@/common/errors/trashed-conflict';
 import { BaseRepository } from '@/infra/prisma';
 
 export class ReminderRepository extends BaseRepository {
@@ -45,14 +44,15 @@ export class ReminderRepository extends BaseRepository {
   /**
    * Claim one (obligation, point, channel, recipient). The unique key makes this the
    * compare-and-swap: a second run — or a second replica — gets `null` and sends nothing.
+   * `skipDuplicates` (ON CONFLICT DO NOTHING) so the expected clash is not a logged error.
    */
-  async claim(data: Prisma.ObligationReminderUncheckedCreateInput) {
-    try {
-      return await this.db.obligationReminder.create({ data, select: { id: true } });
-    } catch (err) {
-      if (isUniqueViolation(err)) return null;
-      throw err;
-    }
+  async claim(data: Prisma.ObligationReminderCreateManyInput) {
+    const [row] = await this.db.obligationReminder.createManyAndReturn({
+      data: [data],
+      skipDuplicates: true,
+      select: { id: true },
+    });
+    return row ?? null;
   }
 
   finish(id: bigint, status: DeliveryStatus, error?: string | null) {

@@ -24,17 +24,17 @@ const SAMPLES: SampleProject[] = [
   { code: 'PRJ-0001', company: { tin: '0100-123456', name: 'ບໍລິສັດ ແສງດາວ ຈຳກັດ', name_en: 'Saengdao Co., Ltd.', contact: 'ທ້າວ ບຸນມີ', position: 'ຜູ້ຈັດການ', phone: '020 5551 2345' }, name: 'ເຂື່ອນໄຟຟ້າ ນ້ຳງື່ມ 5', sector: 'ENERGY', capacity: [120, 'MW'], province: 'ນະຄອນຫຼວງວຽງຈັນ', district: 'ໄຊທານີ', village: 'ໂພນສະອາດ', licenseEnd: '2026-11-20', status: 'ACTIVE' },
   { code: 'PRJ-0002', company: { tin: '0100-654321', name: 'ຮ້ານ ວັງວຽງ ການຄ້າ', name_en: 'Vangvieng Trading', contact: 'ນາງ ແກ້ວ', position: 'ເຈົ້າຂອງ', phone: '020 5552 6789' }, sector: 'FACTORY', province: 'ແຂວງວຽງຈັນ', district: 'ວັງວຽງ', village: 'ວັງວຽງ', licenseEnd: '2027-03-05', status: 'ACTIVE' },
   { code: 'PRJ-0003', company: { tin: '0200-778899', name: 'ບໍລິສັດ ນ້ຳຮຸ່ງ ກໍ່ສ້າງ', name_en: 'Namhung Construction', contact: 'ທ້າວ ສຸລິຍາ', position: 'ຮອງຜູ້ອຳນວຍການ', phone: '020 5553 1111' }, sector: 'FACTORY', province: 'ຫຼວງພະບາງ', district: 'ຫຼວງພະບາງ', village: 'ພູສີ', licenseEnd: '2027-01-15', status: 'ACTIVE' },
-  { code: 'PRJ-0004', company: { tin: '0300-112233', name: 'ຫ້າງຮ້ານ ໄຊຍະເດດ', name_en: 'Xayadeth', contact: 'ນາງ ມະນີ', position: 'ຜູ້ຈັດການ', phone: '020 5554 2222' }, sector: 'AGRICULTURE', capacity: [350, 'HA'], province: 'ສະຫວັນນະເຂດ', district: 'ໄກສອນ', village: 'ນາແກ', licenseEnd: '2028-06-30', status: 'PENDING_REVIEW' },
+  { code: 'PRJ-0004', company: { tin: '0300-112233', name: 'ຫ້າງຮ້ານ ໄຊຍະເດດ', name_en: 'Xayadeth', contact: 'ນາງ ມະນີ', position: 'ຜູ້ຈັດການ', phone: '020 5554 2222' }, sector: 'AGRICULTURE', capacity: [350, 'HA'], province: 'ສະຫວັນນະເຂດ', district: 'ໄກສອນ', village: 'ນາແກ', licenseEnd: '2028-06-30', status: 'ACTIVE' },
   { code: 'PRJ-0005', company: { tin: '0100-445566', name: 'ບໍລິສັດ ຈັນທະວົງ ຂົນສົ່ງ', name_en: 'Chanthavong Transport', contact: 'ທ້າວ ຄຳຫຼ້າ', position: 'ຜູ້ອຳນວຍການ', phone: '020 5555 3333' }, sector: 'OTHER', province: 'ນະຄອນຫຼວງວຽງຈັນ', district: 'ສີສັດຕະນາກ', village: 'ທົ່ງກາງ', licenseEnd: '2027-09-01', status: 'DRAFT' },
   { code: 'PRJ-0006', company: { tin: '0400-998877', name: 'ບໍລິສັດ ດອກຈຳປາ ຈຳກັດ', name_en: 'Dokchampa Co., Ltd.', contact: 'ນາງ ດາລາ', position: 'ຜູ້ຈັດການການເງິນ', phone: '020 5556 4444' }, name: 'ໂຮງໄຟຟ້າແສງຕາເວັນ ປາກເຊ', sector: 'ENERGY', capacity: [45, 'MW'], province: 'ຈຳປາສັກ', district: 'ປາກເຊ', village: 'ບ້ານໂພນສະຫວັນ', licenseEnd: '2026-12-10', status: 'ACTIVE' },
-  { code: 'PRJ-0007', company: { tin: '0500-334455', name: 'ຮ້ານ ມະໂນໄຊ', name_en: 'Manoxay Shop', contact: 'ທ້າວ ມະໂນ', position: 'ເຈົ້າຂອງ', phone: '020 5557 5555' }, sector: 'AGRICULTURE', capacity: [80, 'HA'], province: 'ຈຳປາສັກ', district: 'ຈຳປາສັກ', village: 'ວັດພູ', licenseEnd: '2027-04-20', status: 'RETURNED' },
+  { code: 'PRJ-0007', company: { tin: '0500-334455', name: 'ຮ້ານ ມະໂນໄຊ', name_en: 'Manoxay Shop', contact: 'ທ້າວ ມະໂນ', position: 'ເຈົ້າຂອງ', phone: '020 5557 5555' }, sector: 'AGRICULTURE', capacity: [80, 'HA'], province: 'ຈຳປາສັກ', district: 'ຈຳປາສັກ', village: 'ວັດພູ', licenseEnd: '2027-04-20', status: 'DRAFT' },
   { code: 'PRJ-0008', company: { tin: '0600-221100', name: 'ບໍລິສັດ ພູຄຳ ອຸດສາຫະກຳ', name_en: 'Phoukham Industry', contact: 'ທ້າວ ພູວົງ', position: 'ຜູ້ອຳນວຍການ', phone: '020 5558 6666' }, name: 'ບໍ່ຄຳ ພູຄຳ', sector: 'MINING', capacity: [250000, 'TON_YEAR'], province: 'ຜົ້ງສາລີ', district: 'ບຸນເໜືອ', village: 'ບຸນເໜືອ', licenseEnd: '2029-02-01', status: 'ACTIVE' },
 ];
 
 export async function seedInspection(
   prisma: PrismaClient,
   orgId: bigint,
-  actors: { tracking: bigint; reviewer: bigint; approver: bigint },
+  actors: { tracking: bigint },
 ): Promise<void> {
   for (const [i, s] of SAMPLES.entries()) {
     const c = s.company;
@@ -61,7 +61,7 @@ export async function seedInspection(
       district: s.district,
       village: s.village,
       status: s.status,
-      approved_by: approved ? actors.approver : null,
+      approved_by: approved ? actors.tracking : null,
       approved_at: approved ? new Date('2026-09-01T00:00:00Z') : null,
       deleted_at: null,
     };
@@ -79,36 +79,8 @@ export async function seedInspection(
       ],
     });
 
-    // Approval trail matching the status.
+    // Registration needs no approval any more — clear trails left by older seeds.
     await prisma.approvalRequest.deleteMany({ where: { organization_id: orgId, entity_type: 'project', entity_id: project.id } });
-    if (s.status !== 'DRAFT') {
-      const done = s.status === 'ACTIVE';
-      const returned = s.status === 'RETURNED';
-      await prisma.approvalRequest.create({
-        data: {
-          organization_id: orgId,
-          type: 'PROJECT_REGISTER',
-          entity_type: 'project',
-          entity_id: project.id,
-          status: done ? 'APPROVED' : returned ? 'RETURNED' : 'PENDING',
-          current_step: done || returned ? 3 : 2,
-          submitted_by: actors.tracking,
-          submitted_at: new Date('2026-08-20T00:00:00Z'),
-          completed_at: done || returned ? new Date('2026-09-01T00:00:00Z') : null,
-          steps: {
-            create: [
-              { step_no: 1, role: 'PROPOSER', department: 'TRACKING', decision: 'APPROVED', actor_id: actors.tracking, decided_at: new Date('2026-08-20T00:00:00Z') },
-              done || returned
-                ? { step_no: 2, role: 'REVIEWER', department: 'INSPECTION', decision: returned ? 'RETURNED' : 'APPROVED', actor_id: actors.reviewer, comment: returned ? 'ເລກ TIN ບໍ່ກົງກັບໃບທະບຽນ ກະລຸນາກວດຄືນ' : null, decided_at: new Date('2026-08-25T00:00:00Z') }
-                : { step_no: 2, role: 'REVIEWER', department: 'INSPECTION' },
-              done
-                ? { step_no: 3, role: 'APPROVER', department: 'INSPECTION', decision: 'APPROVED', actor_id: actors.approver, decided_at: new Date('2026-09-01T00:00:00Z') }
-                : { step_no: 3, role: 'APPROVER', department: 'INSPECTION' },
-            ],
-          },
-        },
-      });
-    }
   }
 
   // Move the PRJ sequence past EVERY existing code — not just the samples: projects registered
@@ -120,5 +92,5 @@ export async function seedInspection(
     update: { last_no: highest },
     create: { organization_id: orgId, doc_type: 'PRJ', period_key: '', last_no: highest },
   });
-  console.log(`  ✓ inspection: ${SAMPLES.length} companies + projects (with licenses, contacts, approval trail)`);
+  console.log(`  ✓ inspection: ${SAMPLES.length} companies + projects (with licenses, contacts)`);
 }

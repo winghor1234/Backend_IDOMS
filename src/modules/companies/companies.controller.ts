@@ -1,10 +1,8 @@
 import type { Request, Response } from 'express';
+import { orgOf, userOf } from '@/common/http/auth-context';
 import { idOf } from '@/common/http/params';
 import { companyService } from '@/modules/companies/company.service';
 import type { DuplicatesQuery, ListCompaniesQuery } from '@/modules/companies/company.schema';
-
-const orgOf = (req: Request): bigint => req.authContext!.organization.id;
-const userOf = (req: Request): bigint => req.authContext!.user.id;
 
 export const companiesController = {
   /** GET /companies */

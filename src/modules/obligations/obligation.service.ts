@@ -4,6 +4,8 @@ import { AUDIT_ENTITY, recordAudit } from '@/common/audit';
 import { BadRequestError, ConflictError, NotFoundError } from '@/common/errors';
 import { formatDocumentNo, nextDocumentNo } from '@/common/sequence/document-number';
 import { paginate, type Paginated } from '@/common/utils/pagination';
+import { isoDate, parseDate, todayUtc } from '@/common/utils/date-only';
+import { actorNames } from '@/common/people/actor-name.repository';
 import { withTransaction } from '@/infra/prisma';
 import { approvalService, type ApprovalService, type Decision } from '@/modules/approvals/approval.service';
 import {
@@ -14,7 +16,8 @@ import {
 } from '@/modules/obligations/obligation.repository';
 import {
   CANCELLABLE,
-  defaultPeriod,
+  currentCycle,
+  cycleAmount,
   ESCALATABLE,
   OBJECTABLE,
   isEditable,
@@ -40,9 +43,6 @@ import type {
 
 const ENTITY = 'obligation';
 
-const isoDate = (d: Date): string => d.toISOString().slice(0, 10);
-const startOfTodayUtc = (): Date => new Date(`${isoDate(new Date())}T00:00:00.000Z`);
-const toDate = (s: string): Date => new Date(`${s}T00:00:00.000Z`);
 
 function toListItem(o: ObligationListRow): ObligationListItem {
   const { company, ...project } = o.project;
@@ -62,6 +62,7 @@ function toListItem(o: ObligationListRow): ObligationListItem {
     project,
     company,
     updated_at: o.updated_at.toISOString(),
+    auto: o.schedule_id !== null,
   };
 }
 
@@ -85,7 +86,7 @@ export class ObligationService {
       q: query.q,
       statuses,
       project_id: query.project_id,
-      ...(query.overdue ? { overdueBefore: startOfTodayUtc(), openStatuses: OPEN } : {}),
+      ...(query.overdue ? { overdueBefore: todayUtc(), openStatuses: OPEN } : {}),
       limit: query.limit,
       offset: query.offset,
     });
@@ -94,7 +95,7 @@ export class ObligationService {
 
   /** Dashboard figures: count + balance per status and per stage, open total, overdue slice. */
   async stats(organizationId: bigint): Promise<ObligationStats> {
-    const { byStatus, overdue } = await this.repo.stats(organizationId, startOfTodayUtc(), OPEN);
+    const { byStatus, overdue } = await this.repo.stats(organizationId, todayUtc(), OPEN);
     const by_status: ObligationStats['by_status'] = {};
     const by_stage = STAGE_STATUSES.map(() => 0);
     let openCount = 0;
@@ -127,12 +128,10 @@ export class ObligationService {
   }
 
   private async toDetail(organizationId: bigint, o: ObligationDetailRow): Promise<ObligationDetailView> {
-    const actorIds = [...new Set(o.history.map((h) => h.actor_id).filter((v): v is bigint => v !== null))];
-    const [users, approvals] = await Promise.all([
-      this.repo.userNames(actorIds),
+    const [who, approvals] = await Promise.all([
+      actorNames.lookup(o.history.map((h) => h.actor_id)),
       this.approvals.historyForEntity(organizationId, ENTITY, o.id),
     ]);
-    const nameOf = new Map(users.map((u) => [u.id.toString(), u.name || u.email]));
     return {
       ...toListItem(o),
       currency_code: o.currency_code,
@@ -151,7 +150,7 @@ export class ObligationService {
         to_status: h.to_status,
         action: h.action,
         note: h.note,
-        actor: h.actor_id ? { id: h.actor_id, name: nameOf.get(h.actor_id.toString()) ?? '—' } : null,
+        actor: who(h.actor_id),
         created_at: h.created_at.toISOString(),
       })),
       payments: o.allocations.map(({ payment: p, amount }) => ({
@@ -200,8 +199,8 @@ export class ObligationService {
     if (!project) throw new NotFoundError('Project not found');
     if (project.status !== 'ACTIVE') throw new ConflictError('Obligations can only be created for an approved project');
 
-    // Defaults come from registration sections 5 + 7: the schedule's type, and its monthly
-    // amount × the chosen plan (1 / 6 / 12 months) — the prototype's `amt * plan`.
+    // Defaults come from registration sections 5 + 7: the schedule's type (= its cycle) and the
+    // monthly amount × the months in that cycle, for the cycle today falls in.
     const schedule = await this.repo.findSchedule(project.id);
     const typeId = input.obligation_type_id ?? schedule?.obligation_type_id;
     const type = typeId
@@ -210,10 +209,9 @@ export class ObligationService {
     if (!type) throw new BadRequestError('No obligation type is configured for this organization');
 
     const today = new Date();
-    const period = defaultPeriod(today, type.default_due_day);
-    const due = input.due_date ? toDate(input.due_date) : period.due;
-    const plan = Number((schedule?.calc_params as { plan_months?: number } | null)?.plan_months ?? 1);
-    const amount = input.amount !== undefined ? BigInt(input.amount) : (schedule?.amount ?? 0n) * BigInt(plan);
+    const period = currentCycle(today, type.frequency, schedule?.due_day ?? type.default_due_day);
+    const due = input.due_date ? parseDate(input.due_date) : period.due;
+    const amount = input.amount !== undefined ? BigInt(input.amount) : cycleAmount(schedule?.amount ?? 0n, type.frequency);
 
     const id = await withTransaction(async (tx) => {
       const key = periodKeyOf(today);
@@ -255,15 +253,15 @@ export class ObligationService {
     if (input.obligation_type_id && !(await this.repo.findType(organizationId, input.obligation_type_id))) {
       throw new BadRequestError('Unknown obligation type');
     }
-    const start = input.period_start ? toDate(input.period_start) : o.period_start;
-    const end = input.period_end ? toDate(input.period_end) : o.period_end;
+    const start = input.period_start ? parseDate(input.period_start) : o.period_start;
+    const end = input.period_end ? parseDate(input.period_end) : o.period_end;
     if (start > end) throw new BadRequestError('The period must end on or after it starts');
 
     const amount = input.amount !== undefined ? BigInt(input.amount) : o.amount;
     await this.repo.update(id, {
       ...(input.obligation_type_id ? { obligation_type_id: input.obligation_type_id } : {}),
       ...(input.note !== undefined ? { note: input.note } : {}),
-      ...(input.due_date ? { due_date: toDate(input.due_date) } : {}),
+      ...(input.due_date ? { due_date: parseDate(input.due_date) } : {}),
       period_start: start,
       period_end: end,
       amount,
@@ -347,6 +345,8 @@ export class ObligationService {
       const now = new Date();
       if (outcome === 'APPROVED') {
         await this.move(repo, o, 'NOTIFIED', 'APPROVE', actor.id, { approved_by: actor.id, approved_at: now, notified_at: now }, comment);
+        // The first approved obligation starts the automatic cycles after its own period.
+        await repo.startSchedule(o.project_id, o.period_end);
         return 'NOTIFIED' as const;
       }
       if (outcome === 'RETURNED') {
@@ -411,8 +411,8 @@ export class ObligationService {
     }
     const amount = input.requested_amount !== undefined ? BigInt(input.requested_amount) : null;
     if (amount !== null && amount > o.balance) throw new BadRequestError('The amount is more than the balance');
-    const newDue = input.new_due_date ? toDate(input.new_due_date) : null;
-    if (newDue && newDue < startOfTodayUtc()) throw new BadRequestError('The new due date cannot be in the past');
+    const newDue = input.new_due_date ? parseDate(input.new_due_date) : null;
+    if (newDue && newDue < todayUtc()) throw new BadRequestError('The new due date cannot be in the past');
 
     await withTransaction(async (tx) => {
       const repo = this.repo.withDb(tx);

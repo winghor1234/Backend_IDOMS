@@ -1,4 +1,5 @@
 import type { ObligationStatus, ReminderChannel } from '@/generated/prisma/client';
+import { isoDate } from '@/common/utils/date-only';
 
 /** Lead times the schedule may choose from (section 5 "ແຈ້ງເຕືອນລ່ວງໜ້າ"). */
 export const BEFORE_DAYS = [30, 15, 7] as const;
@@ -45,7 +46,7 @@ export function channelsFrom(raw: unknown): ReminderChannel[] {
 }
 
 const kip = (n: bigint) => `${Number(n).toLocaleString('en-US')} ₭`;
-const dmy = (d: Date) => d.toISOString().slice(0, 10).split('-').reverse().join('/');
+const dmy = (d: Date) => isoDate(d).split('-').reverse().join('/');
 
 export interface ReminderMessage {
   subject: string;

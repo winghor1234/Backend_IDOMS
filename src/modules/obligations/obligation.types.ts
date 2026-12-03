@@ -18,6 +18,8 @@ export interface ObligationListItem {
   project: { id: bigint; code: string; name: string; sector: string; province: string | null };
   company: { id: bigint; name: string; tin: string };
   updated_at: string;
+  /** Created by the automatic cycles (has a schedule), not by hand. */
+  auto: boolean;
 }
 
 export interface ObligationHistoryView {

@@ -1,10 +1,8 @@
 import type { Request, Response } from 'express';
+import { orgOf, userOf } from '@/common/http/auth-context';
 import { idOf } from '@/common/http/params';
 import { certificateService } from '@/modules/certificates/certificate.service';
 import type { ListCertificatesQuery } from '@/modules/certificates/certificate.schema';
-
-const orgOf = (req: Request): bigint => req.authContext!.organization.id;
-const userOf = (req: Request): bigint => req.authContext!.user.id;
 
 export const certificatesController = {
   /** GET /certificates */

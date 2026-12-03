@@ -139,11 +139,11 @@ export const scheduleSchema = z
     plan_months: z.union([z.literal(1), z.literal(6), z.literal(12)]).optional(),
     pay_method: z.enum(PAY_METHODS).optional(),
     bank: z.enum(BANKS).nullable().optional(),
+    // Pause / resume the automatic cycles
+    auto_generate: z.boolean().optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: 'At least one field must be provided' });
 
-export const decisionSchema = z.object({ comment: z.string().trim().max(1000).optional() });
-export const returnSchema = z.object({ comment: z.string().trim().min(1, 'A reason is required').max(1000) });
 
 export type ListProjectsQuery = z.infer<typeof listProjectsQuery>;
 export type CreateProjectInput = z.infer<typeof createProjectSchema>;

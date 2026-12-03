@@ -119,10 +119,6 @@ export class CertificateRepository extends BaseRepository {
     return this.db.obligationStatusHistory.create({ data });
   }
 
-  userNames(ids: bigint[]) {
-    if (!ids.length) return Promise.resolve([]);
-    return this.db.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, email: true } });
-  }
 }
 
 export const certificateRepository = new CertificateRepository();

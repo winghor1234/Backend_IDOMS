@@ -14,6 +14,7 @@ import {
   stopNotifyResultsWorker,
 } from '@/infra/notify/notify.results.worker';
 import { startWebAuthnSweeper } from '@/modules/auth/webauthn/webauthn.sweeper';
+import { startObligationGenerator } from '@/modules/obligations/obligation.generator';
 import { startReminderScheduler } from '@/modules/reminders/reminder.scheduler';
 
 const SHUTDOWN_TIMEOUT_MS = 15_000;
@@ -37,6 +38,10 @@ async function bootstrap(): Promise<void> {
   // Obligation reminders (30/15/7 days before due, on the due date, 1 day late) every 15
   // minutes. Idempotent per reminder point, so every replica may run it.
   startReminderScheduler();
+
+  // Automatic obligation cycles (section 5 frequency) once a project's first one is approved.
+  // Hourly; a watermark compare-and-swap keeps each cycle single across replicas.
+  startObligationGenerator();
 
   // Publishes outbox rows the request-path enqueue could not — a Redis blip, a slow
   // broker, a crash between COMMIT and enqueue. This is the half that turns "Redis was

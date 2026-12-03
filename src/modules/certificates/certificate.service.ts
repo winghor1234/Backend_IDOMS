@@ -4,6 +4,8 @@ import { AUDIT_ENTITY, recordAudit } from '@/common/audit';
 import { ConflictError, ForbiddenError, NotFoundError } from '@/common/errors';
 import { formatDocumentNo, nextDocumentNo } from '@/common/sequence/document-number';
 import { paginate, type Paginated } from '@/common/utils/pagination';
+import { isoDate } from '@/common/utils/date-only';
+import { actorNames } from '@/common/people/actor-name.repository';
 import { withTransaction } from '@/infra/prisma';
 import {
   type CertificateRepository,
@@ -18,7 +20,6 @@ import type {
   ReadyItem,
 } from '@/modules/certificates/certificate.types';
 
-const isoDate = (d: Date): string => d.toISOString().slice(0, 10);
 
 /**
  * Certificates (ໃບຢັ້ງຢືນການຊຳລະພັນທະ), prototype `certV`:
@@ -79,10 +80,7 @@ export class CertificateService {
   }
 
   private async toViews(rows: CertificateRow[]): Promise<CertificateView[]> {
-    const ids = [...new Set(rows.flatMap((c) => [c.created_by, c.signed_by]).filter((v): v is bigint => v !== null))];
-    const users = await this.repo.userNames(ids);
-    const nameOf = new Map(users.map((u) => [u.id.toString(), u.name || u.email]));
-    const who = (id: bigint | null) => (id ? { id, name: nameOf.get(id.toString()) ?? '—' } : null);
+    const who = await actorNames.lookup(rows.flatMap((c) => [c.created_by, c.signed_by]));
     return rows.map((c) => ({
       id: c.id,
       code: c.code,

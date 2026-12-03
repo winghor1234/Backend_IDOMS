@@ -1,3 +1,4 @@
+import { isoDate, parseDate } from '@/common/utils/date-only';
 import type { XlsxExport } from '@/common/utils/xlsx';
 import { type ReportRepository, type ReportRow, reportRepository } from '@/modules/reports/report.repository';
 import {
@@ -14,8 +15,7 @@ import {
 import type { CollectionDetailQuery, CollectionQuery } from '@/modules/reports/report.schema';
 import type { CollectionCompany, CollectionDetail, CollectionReport } from '@/modules/reports/report.types';
 
-const isoDate = (d: Date): string => d.toISOString().slice(0, 10);
-const toDate = (s?: string): Date | undefined => (s ? new Date(`${s}T00:00:00.000Z`) : undefined);
+const optionalDate = (s?: string): Date | undefined => (s ? parseDate(s) : undefined);
 type GroupBy = 'sector' | 'province';
 
 const keyOf = (r: ReportRow, by: GroupBy): string => (by === 'sector' ? r.project.sector : r.project.province || NO_KEY);
@@ -49,7 +49,7 @@ export class ReportService {
   constructor(private readonly repo: ReportRepository = reportRepository) {}
 
   private async load(organizationId: bigint, from?: string, to?: string) {
-    const rows = await this.repo.rows(organizationId, REPORTED, { from: toDate(from), to: toDate(to) });
+    const rows = await this.repo.rows(organizationId, REPORTED, { from: optionalDate(from), to: optionalDate(to) });
     const chasedIds = await this.repo.chased(rows.map((r) => r.id));
     const chased = (r: ReportRow) => isChased(r.status, chasedIds.has(r.id.toString()));
     return { rows, chased };

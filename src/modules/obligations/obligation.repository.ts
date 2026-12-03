@@ -132,8 +132,58 @@ export class ObligationRepository extends BaseRepository {
     return this.db.obligationSchedule.findFirst({
       where: { project_id: projectId, deleted_at: null },
       orderBy: { id: 'asc' },
-      select: { id: true, obligation_type_id: true, amount: true, calc_params: true },
+      select: { id: true, obligation_type_id: true, amount: true, due_day: true },
     });
+  }
+
+  /**
+   * Start (or move forward) the project's automatic cycles: the next one begins the day after
+   * `periodEnd`. Never moves the watermark back.
+   */
+  startSchedule(projectId: bigint, periodEnd: Date) {
+    return this.db.obligationSchedule.updateMany({
+      where: {
+        project_id: projectId,
+        deleted_at: null,
+        OR: [{ last_generated_to: null }, { last_generated_to: { lt: periodEnd } }],
+      },
+      data: { last_generated_to: periodEnd },
+    });
+  }
+
+  /** Started, active schedules of ACTIVE projects whose next cycle has begun by `today`. */
+  dueSchedules(today: Date) {
+    return this.db.obligationSchedule.findMany({
+      where: {
+        is_active: true,
+        deleted_at: null,
+        frequency: { not: 'ONE_TIME' },
+        last_generated_to: { not: null, lt: today },
+        project: { status: 'ACTIVE', deleted_at: null },
+      },
+      select: {
+        id: true,
+        organization_id: true,
+        project_id: true,
+        obligation_type_id: true,
+        frequency: true,
+        amount: true,
+        due_day: true,
+        end_date: true,
+        last_generated_to: true,
+        obligation_type: { select: { default_due_day: true } },
+        project: { select: { company: { select: { name: true } } } },
+      },
+    });
+  }
+
+  /** Compare-and-swap the watermark: false when another run already took this cycle. */
+  async advanceSchedule(id: bigint, from: Date, to: Date): Promise<boolean> {
+    const r = await this.db.obligationSchedule.updateMany({
+      where: { id, last_generated_to: from },
+      data: { last_generated_to: to },
+    });
+    return r.count === 1;
   }
 
   listTypes(organizationId: bigint) {
@@ -162,10 +212,6 @@ export class ObligationRepository extends BaseRepository {
     return { byStatus, overdue };
   }
 
-  userNames(ids: bigint[]) {
-    if (!ids.length) return Promise.resolve([]);
-    return this.db.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, email: true } });
-  }
 }
 
 export const obligationRepository = new ObligationRepository();

@@ -1,7 +1,6 @@
 import type { Request, Response } from 'express';
+import { orgOf } from '@/common/http/auth-context';
 import { reminderService } from '@/modules/reminders/reminder.service';
-
-const orgOf = (req: Request): bigint => req.authContext!.organization.id;
 
 export const remindersController = {
   /** GET /reminders?obligation_id= — what was sent (or skipped) for one obligation. */

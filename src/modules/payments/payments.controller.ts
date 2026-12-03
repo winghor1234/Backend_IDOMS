@@ -1,10 +1,8 @@
 import type { Request, Response } from 'express';
+import { orgOf, userOf } from '@/common/http/auth-context';
 import { idOf } from '@/common/http/params';
 import { paymentService } from '@/modules/payments/payment.service';
 import type { ListPaymentsQuery } from '@/modules/payments/payment.schema';
-
-const orgOf = (req: Request): bigint => req.authContext!.organization.id;
-const userOf = (req: Request): bigint => req.authContext!.user.id;
 
 export const paymentsController = {
   /** GET /payments — the verify queue (`status=PENDING_VERIFY`) and the receipts (`VERIFIED`). */

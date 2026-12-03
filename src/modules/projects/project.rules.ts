@@ -49,13 +49,13 @@ export function missingRequired(s: Sections): SectionKey[] {
 
 /**
  * Project state machine (ANALYSIS §7.2, adapted to the schema):
- *   DRAFT ──submit──▶ PENDING_REVIEW ──approve (last step)──▶ ACTIVE
- *                          └──return──▶ RETURNED ──submit──▶ PENDING_REVIEW
+ *   DRAFT ──submit──▶ ACTIVE  (registration needs no approval)
+ * PENDING_REVIEW / RETURNED only exist on rows from before that; submitting them activates too.
  */
 // The profile stays editable after submission (and after approval) — a finished section can
 // always be corrected; every change is audited. Only a CLOSED project is frozen.
 export const EDITABLE: readonly ProjectStatus[] = ['DRAFT', 'PENDING_REVIEW', 'RETURNED', 'ACTIVE', 'SUSPENDED'];
-export const SUBMITTABLE: readonly ProjectStatus[] = ['DRAFT', 'RETURNED'];
+export const SUBMITTABLE: readonly ProjectStatus[] = ['DRAFT', 'PENDING_REVIEW', 'RETURNED'];
 export const DELETABLE: readonly ProjectStatus[] = ['DRAFT'];
 
 export const isEditable = (s: ProjectStatus): boolean => EDITABLE.includes(s);
