@@ -1,3 +1,4 @@
+import { broadcastWrites } from '@/common/realtime/data-changed';
 import { Router } from 'express';
 import { asyncHandler } from '@/common/utils/asyncHandler';
 import { authGuard, requirePermission, validate } from '@/common/middleware';
@@ -6,6 +7,7 @@ import { companyIdParam, duplicatesQuery, listCompaniesQuery, primaryContactSche
 
 /** Mounted at /api/v1/companies — ໜ່ວຍທຸລະກິດ. Created through `POST /projects` (registration). */
 export const companiesRoutes = Router();
+companiesRoutes.use(broadcastWrites('companies'));
 
 const read = [authGuard, requirePermission('projects.read')];
 const manage = [authGuard, requirePermission('projects.manage')];

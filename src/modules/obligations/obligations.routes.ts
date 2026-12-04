@@ -1,3 +1,4 @@
+import { broadcastWrites } from '@/common/realtime/data-changed';
 import { Router } from 'express';
 import { asyncHandler } from '@/common/utils/asyncHandler';
 import { authGuard, requireAnyPermission, requirePermission, validate } from '@/common/middleware';
@@ -22,6 +23,7 @@ import { recordPaymentSchema } from '@/modules/payments/payment.schema';
  *   decide:  obligations.review / obligations.approve (ຝ່າຍກວດກາ) — the service checks the step
  */
 export const obligationsRoutes = Router();
+obligationsRoutes.use(broadcastWrites('obligations'));
 
 const read = [authGuard, requirePermission('obligations.read')];
 const manage = [authGuard, requirePermission('obligations.manage')];

@@ -32,6 +32,7 @@ import type {
 } from '@/modules/projects/project.schema';
 import type { ProjectDetailView, ProjectListItem, ProjectScheduleView } from '@/modules/projects/project.types';
 
+// 24 \times 60 \times 60 \times 1000 = 86,400,000
 const DAY_MS = 86_400_000;
 
 const isoDateOrNull = (d: Date | null): string | null => (d ? isoDate(d) : null);

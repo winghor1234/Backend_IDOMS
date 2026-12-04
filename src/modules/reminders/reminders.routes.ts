@@ -1,3 +1,4 @@
+import { broadcastWrites } from '@/common/realtime/data-changed';
 import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler } from '@/common/utils/asyncHandler';
@@ -12,6 +13,7 @@ const obligationQuery = z.object({ obligation_id: zId() });
  * does the real work every 15 minutes; these routes show the log and let staff trigger a check.
  */
 export const remindersRoutes = Router();
+remindersRoutes.use(broadcastWrites('reminders'));
 
 remindersRoutes.get(
   '/',

@@ -3,6 +3,7 @@ import { formatDocumentNo, nextDocumentNo } from '@/common/sequence/document-num
 import { todayUtc } from '@/common/utils/date-only';
 import { withTransaction } from '@/infra/prisma';
 import { notifyUsers } from '@/modules/notifications/notification.service';
+import { emitDataChanged } from '@/common/realtime/data-changed';
 import { type ObligationRepository, obligationRepository } from '@/modules/obligations/obligation.repository';
 import { cycleAmount, cycleFrom, dayAfter, periodKeyOf } from '@/modules/obligations/obligation.rules';
 import { type ReminderRepository, reminderRepository } from '@/modules/reminders/reminder.repository';
@@ -76,6 +77,7 @@ export class ObligationGenerator {
 
   /** In-app note to the tracking staff: a new obligation is out. */
   private async notify(s: DueSchedule, o: { id: bigint; code: string }) {
+    emitDataChanged(s.organization_id, 'obligations');
     const staff = await this.staff.staffIds(s.organization_id);
     notifyUsers(
       staff.map((userId) => ({

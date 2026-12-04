@@ -1,3 +1,4 @@
+import { broadcastWrites } from '@/common/realtime/data-changed';
 import { Router } from 'express';
 import { asyncHandler } from '@/common/utils/asyncHandler';
 import { authGuard, requirePermission, validate } from '@/common/middleware';
@@ -17,6 +18,7 @@ import {
  *   sign:    certificates.sign (ຫົວໜ້າ) — sign, or revoke with a reason
  */
 export const certificatesRoutes = Router();
+certificatesRoutes.use(broadcastWrites('certificates'));
 
 const read = [authGuard, requirePermission('certificates.read')];
 const sign = [authGuard, requirePermission('certificates.sign')];

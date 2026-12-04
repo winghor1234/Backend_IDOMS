@@ -1,3 +1,4 @@
+import { broadcastWrites } from '@/common/realtime/data-changed';
 import { Router } from 'express';
 import { asyncHandler } from '@/common/utils/asyncHandler';
 import { authGuard, requirePermission, validate } from '@/common/middleware';
@@ -16,6 +17,7 @@ import {
  * Recording a payment lives on the obligation: POST /obligations/:id/payment (payments.record).
  */
 export const paymentsRoutes = Router();
+paymentsRoutes.use(broadcastWrites('payments'));
 
 const read = [authGuard, requirePermission('payments.read')];
 const verify = [authGuard, requirePermission('payments.verify')];
