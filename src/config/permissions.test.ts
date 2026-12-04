@@ -104,14 +104,6 @@ function gatesIn(file: string): Gate[] {
 
 const ALL_GATES = routeFiles(SRC).flatMap(gatesIn);
 
-/** A system role by name, narrowed away from the `'ALL'` shorthand so `.grants` is a code list. */
-function explicitGrants(name: string): string[] {
-  const role = SYSTEM_ROLES.find((r) => r.name === name);
-  if (!role) throw new Error(`no such system role: ${name}`);
-  if (role.grants === 'ALL') throw new Error(`${name} unexpectedly grants ALL`);
-  return role.grants;
-}
-
 /** True when the role holds `code`, whether by explicit grant or the `'ALL'` shorthand. */
 function holds(name: string, code: string): boolean {
   const role = SYSTEM_ROLES.find((r) => r.name === name);
@@ -151,12 +143,10 @@ describe('permission catalog integrity', () => {
     expect(bad).toEqual([]);
   });
 
-  it('ships the four base roles plus the five obligation-tracking roles', () => {
+  it('ships Owner and Admin plus the five obligation-tracking roles', () => {
     expect(SYSTEM_ROLES.map((r) => r.name)).toEqual([
       'Owner',
       'Admin',
-      'Manager',
-      'Member',
       'ຝ່າຍຕິດຕາມພັນທະ',
       'ຝ່າຍກວດກາ',
       'ຫົວໜ້າ (ຜູ້ອະນຸມັດ)',
@@ -171,9 +161,7 @@ describe('permission catalog integrity', () => {
       return g === 'ALL' || !g ? [] : g;
     };
     expect(grants('role_inspection')).not.toContain('obligations.approve');
-    expect(grants('role_inspection')).not.toContain('projects.approve');
     expect(grants('role_head')).not.toContain('obligations.review');
-    expect(grants('role_head')).not.toContain('projects.review');
     expect(grants('role_executive').filter((c) => !c.endsWith('.read') && !c.startsWith('platform.'))).toEqual([]);
   });
 
@@ -188,50 +176,34 @@ describe('permission catalog integrity', () => {
 
   /**
    * PATCH /organizations/me is gated on this code, and it reaches the org's tax identity and
-   * billing address, not just its branding. The Member role is the read-only analyst tier — if
-   * a future grants edit swept this code into MEMBER_GRANTS, every analyst would silently gain
-   * the ability to rewrite it.
+   * billing address, not just its branding — only Owner and Admin may hold it.
    */
-  it('grants platform.organizations.manage to Owner/Admin/Manager and withholds it from Member', () => {
+  it('grants platform.organizations.manage to Owner/Admin only', () => {
     const code = 'platform.organizations.manage';
     expect(holds('Owner', code)).toBe(true);
     expect(holds('Admin', code)).toBe(true);
-    expect(holds('Manager', code)).toBe(true);
-    expect(holds('Member', code)).toBe(false);
+    for (const role of SYSTEM_ROLES.slice(2)) expect(holds(role.name, code)).toBe(false);
   });
 
   /**
-   * Owner alone holds the danger zone. Admin and Manager are "everything else": a future edit
-   * that dropped a code from the danger list would hand ownership transfer or org deletion to
-   * every Admin, silently.
+   * Owner alone holds the danger zone. Admin is "everything else": a future edit that dropped a
+   * code from the danger list would hand ownership transfer or org deletion to every Admin.
    */
-  it('withholds the danger-zone codes from Admin and Manager, and grants them to Owner', () => {
+  it('withholds the danger-zone codes from Admin, and grants them to Owner', () => {
     for (const code of DANGER_ZONE_CODES) {
       expect(holds('Owner', code)).toBe(true);
       expect(holds('Admin', code)).toBe(false);
-      expect(holds('Manager', code)).toBe(false);
     }
   });
 
   /**
-   * Member is the read-only analyst tier: it may look, never change. Nothing in its grants may
-   * carry a write-flavoured suffix, so a "fix a 403" edit that appends a `.manage` or
-   * `.invite` code to MEMBER_GRANTS fails loudly instead of quietly promoting every analyst.
+   * The Trash umbrella capabilities are checked IN ADDITION to the owning resource's code: Admin
+   * holds them (so someone below Owner can undo a delete); the department roles do not.
    */
-  it('keeps Member read-only', () => {
-    const writeish = /\.(manage|invite|remove|delete|barcode|export|restore|upload|adjust|reset|enforce|replay|test)$/;
-    const bad = explicitGrants('Member').filter((c) => writeish.test(c) || c === 'modules.permanent_delete');
-    expect(bad).toEqual([]);
-  });
-
-  /**
-   * The Trash umbrella capabilities are checked IN ADDITION to the owning resource's code, so
-   * Manager must hold them (or nobody below Owner could undo anything) and Member must not.
-   */
-  it('lets Manager restore and permanently delete from the Trash, but not Member', () => {
+  it('lets Admin restore and permanently delete from the Trash, but no department role', () => {
     for (const code of ['modules.restore', 'modules.permanent_delete']) {
-      expect(holds('Manager', code)).toBe(true);
-      expect(holds('Member', code)).toBe(false);
+      expect(holds('Admin', code)).toBe(true);
+      for (const role of SYSTEM_ROLES.slice(2)) expect(holds(role.name, code)).toBe(false);
     }
   });
 

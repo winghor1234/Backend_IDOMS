@@ -21,14 +21,13 @@ export interface DemoUserSeed {
 }
 
 /**
- * The four role logins (kept for demo creds), then Lao staff → ~20 users.
+ * Owner / Admin / a read-only login (kept for demo creds), then Lao staff.
  * Each role login signs in with its email OR its username (`owner.demo` …).
  */
 const ROLE_LOGINS: DemoUserSeed[] = [
   { key: 'user_demo_owner', email: 'owner@demo.test', username: 'owner.demo', name: 'ສົມສະໜຸກ ໄຊຍະວົງ (Somsanuk Xaiyavong)', roleSlug: 'role_owner', isPlatformStaff: true, platformStaffRole: 'owner', avatar: 'profiles/profile-male1.avif' },
   { key: 'user_demo_admin', email: 'admin@demo.test', username: 'admin.demo', name: 'ວັນນະລີ ພົມມະຈັນ (Vannaly Phommachanh)', roleSlug: 'role_admin', avatar: 'profiles/profile-female1.avif' },
-  { key: 'user_demo_manager', email: 'manager@demo.test', username: 'manager.demo', name: 'ບຸນມີ ສີຫາລາດ (Bounmy Sihalath)', roleSlug: 'role_manager', avatar: 'profiles/profile-male2.avif' },
-  { key: 'user_demo_member', email: 'member@demo.test', username: 'member.demo', name: 'ນາລີ ແກ້ວປັນຍາ (Naly Keopanya)', roleSlug: 'role_member', avatar: 'profiles/profile-female2.avif' },
+  { key: 'user_demo_member', email: 'member@demo.test', username: 'member.demo', name: 'ນາລີ ແກ້ວປັນຍາ (Naly Keopanya)', roleSlug: 'role_executive', avatar: 'profiles/profile-female2.avif' },
 ];
 
 /** A seeded flagship account: a `DemoUserSeed`, except that the email may be missing. */
@@ -47,11 +46,11 @@ const USERNAME_ONLY_LOGIN: SeedLogin = {
   email: null,
   username: 'nomail.demo',
   name: 'ນ້ອຍ ສີສຸວັນ (Noy Sisouvanh)',
-  roleSlug: 'role_member',
+  roleSlug: 'role_executive',
   avatar: 'profiles/profile-female2.avif',
 };
 
-const STAFF_ROLES = ['role_member', 'role_manager'] as const;
+const STAFF_ROLES = ['role_tracking', 'role_inspection', 'role_finance'] as const;
 
 /** 16 more Lao staff on the flagship → 20 flagship users total. */
 const FLAGSHIP_STAFF: DemoUserSeed[] = range(16).map((i) => {

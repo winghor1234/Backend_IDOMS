@@ -20,13 +20,13 @@ function step(step_no: number, role: ApprovalStep['role'], over: Partial<Approva
   };
 }
 
-/** A PROJECT_REGISTER request just after submit: step 1 decided by the submitter, step 2 open. */
+/** An OBLIGATION_ISSUE request just after submit: step 1 decided by the submitter, step 2 open. */
 function request(over: Partial<ApprovalRequest> = {}, steps?: ApprovalStep[]) {
   return {
     id: 10n,
     organization_id: 1n,
-    type: 'PROJECT_REGISTER' as const,
-    entity_type: 'project',
+    type: 'OBLIGATION_ISSUE' as const,
+    entity_type: 'obligation',
     entity_id: 5n,
     status: 'PENDING' as const,
     current_step: 2,
@@ -45,7 +45,7 @@ function request(over: Partial<ApprovalRequest> = {}, steps?: ApprovalStep[]) {
 const input = (over: Partial<DecideInput> = {}): DecideInput => ({
   organizationId: 1n,
   actorId: REVIEWER,
-  permissions: ['projects.review', 'projects.approve'],
+  permissions: ['obligations.review', 'obligations.approve'],
   decision: 'APPROVE',
   ...over,
 });
@@ -56,13 +56,13 @@ describe('assertCanDecide — approval rules', () => {
   });
 
   it('needs the permission of the CURRENT step role', () => {
-    expect(() => assertCanDecide(request(), input({ permissions: ['projects.approve'] }))).toThrow('projects.review');
+    expect(() => assertCanDecide(request(), input({ permissions: ['obligations.approve'] }))).toThrow('obligations.review');
     const atApprover = request({ current_step: 3 }, [
       step(1, 'PROPOSER', { decision: 'APPROVED', actor_id: SUBMITTER }),
       step(2, 'REVIEWER', { decision: 'APPROVED', actor_id: REVIEWER }),
       step(3, 'APPROVER'),
     ]);
-    expect(() => assertCanDecide(atApprover, input({ actorId: APPROVER, permissions: ['projects.review'] }))).toThrow('projects.approve');
+    expect(() => assertCanDecide(atApprover, input({ actorId: APPROVER, permissions: ['obligations.review'] }))).toThrow('obligations.approve');
   });
 
   it('never lets the submitter decide their own request', () => {

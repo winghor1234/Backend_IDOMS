@@ -3,11 +3,6 @@ import type { AuthContext, AuthPrincipal } from '@/common/types/context';
 
 export type { AuthContext, AuthPrincipal };
 
-/**
- * Principal attributes derived from an `AuthContext`, consumed by `can()`, the
- * branch-scope resolver, and the policy evaluator. Everything the authorization
- * layer decides on is expressed here — role, ownership, branch assignments.
- */
 export interface PrincipalAttrs {
   userId: bigint;
   organizationId: bigint;
@@ -82,12 +77,6 @@ export interface AccessControl {
   requirePolicy(action: string, subject: string, loadResource?: ResourceLoader): RequestHandler;
   getBranchScope(req: Request): Promise<BranchScope>;
   can(input: CanInput): Promise<Decision>;
-  /**
-   * Every RBAC code the caller's role holds, req-memoized (the same cache `requirePermission`
-   * fills). For a service that has to answer several `can I do X / Y / Z` questions on ONE
-   * DTO — a `viewer.can` block built from six-plus codes per request — this is one shared
-   * lookup instead of six separate `can()` calls, each of which re-queries: `can()` is the
-   * single-decision seam and deliberately carries no cache of its own (see its docblock).
-   */
+
   permissionCodesOf(req: Request): Promise<string[]>;
 }

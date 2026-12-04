@@ -14,12 +14,7 @@ interface DetailIssue {
   type: string;
 }
 
-/**
- * Zod validation for body/query/params. On success the PARSED (coerced, stripped)
- * value replaces the raw input, so downstream handlers get typed data. On failure
- * it throws a 422 ValidationError whose `detail` is a FastAPI-style issue array —
- * exactly what the SPA's error parser understands (`detail[i].msg`).
- */
+
 export const validate =
   (schemas: ValidationSchemas): RequestHandler =>
   (req, _res, next) => {

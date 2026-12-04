@@ -2,15 +2,7 @@ import compression from 'compression';
 import helmet from 'helmet';
 import type { RequestHandler } from 'express';
 
-/**
- * Security & hygiene middleware, applied globally in app.ts.
- * - helmet: secure headers (CSP is intentionally not forced here since this is a
- *   JSON API behind a same-origin SPA; enable/customize per deployment).
- * - hppMiddleware: collapse duplicated params (`?a=1&a=2`) to their LAST value so a
- *   handler never receives an array where it expects a scalar. Replaces the `hpp`
- *   package, which can't rewrite Express 5's getter-only `req.query`.
- * - compression: gzip responses.
- */
+
 export const helmetMiddleware: RequestHandler = helmet({
   contentSecurityPolicy: false,
   crossOriginResourcePolicy: { policy: 'cross-origin' },
@@ -24,12 +16,6 @@ function collapseArrays(obj: Record<string, unknown>): void {
   }
 }
 
-/**
- * HTTP Parameter Pollution guard. Mirrors `hpp`'s defaults: de-pollute the query
- * string always, and the body only for urlencoded forms (JSON array fields are
- * legitimate data). `req.query` is a getter in Express 5, so the cleaned object is
- * reassigned as an own data property.
- */
 export const hppMiddleware: RequestHandler = (req, _res, next) => {
   if (req.query && typeof req.query === 'object') {
     const cleaned = { ...(req.query as Record<string, unknown>) };

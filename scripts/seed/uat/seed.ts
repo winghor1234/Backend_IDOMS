@@ -22,8 +22,7 @@ const UAT_PASSWORD = 'UatPassword123!';
 const UAT_USERS = [
   { key: 'user_uat_owner', email: 'owner@uat.test', name: 'UAT Owner', roleSlug: 'role_owner' },
   { key: 'user_uat_admin', email: 'admin@uat.test', name: 'UAT Admin', roleSlug: 'role_admin' },
-  { key: 'user_uat_manager', email: 'manager@uat.test', name: 'UAT Manager', roleSlug: 'role_manager' },
-  { key: 'user_uat_member', email: 'member@uat.test', name: 'UAT Member', roleSlug: 'role_member' },
+  { key: 'user_uat_member', email: 'member@uat.test', name: 'UAT Member', roleSlug: 'role_executive' },
 ] as const;
 
 async function seedQaOrg(roleIdBySlug: Map<string, bigint>): Promise<void> {

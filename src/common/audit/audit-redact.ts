@@ -1,20 +1,7 @@
-/**
- * Redaction for the audit trail.
- *
- * `old_value`/`new_value` used to be whole-row JSON, which is how a readable table ends
- * up holding `password_hash`, `key_hash` and TOTP secrets. Every value written to
- * `audit_log` passes through here first.
- *
- * A redacted field is REPLACED, never dropped: "the PIN changed" is itself a fact worth
- * keeping, and silently omitting it would make the diff lie about what happened.
- */
+
 
 export const REDACTED = '[redacted]';
 
-/**
- * Field names that must never reach the table. Matched case-insensitively against the
- * whole key *and* as a substring, so `mfa_secret`, `secretKey` and `SECRET` all match.
- */
 const NEVER_AUDIT = [
   'password',
   'passwd',

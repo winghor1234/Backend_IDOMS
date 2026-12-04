@@ -1,4 +1,5 @@
 import type { ObligationStatus, PrismaClient } from '@/generated/prisma/client';
+import { OBLIGATION_TYPES, type ObligationTypeCode, seedObligationTypes } from '../shared/obligation-types';
 
 /**
  * Obligation types + one sample obligation per pipeline stage on the approved (ACTIVE) seed
@@ -7,16 +8,10 @@ import type { ObligationStatus, PrismaClient } from '@/generated/prisma/client';
  * Idempotent: types upsert on (org, code), obligations on (org, code); their history and
  * approval trail are rebuilt each run. The OB sequences are moved past the seeded codes.
  */
-const TYPES = [
-  { code: 'MONTHLY', name: 'ພັນທະປະຈຳເດືອນ', frequency: 'MONTHLY', sort_order: 1 },
-  { code: 'QUARTERLY', name: 'ພັນທະປະຈຳງວດ', frequency: 'QUARTERLY', sort_order: 2 },
-  { code: 'YEARLY', name: 'ພັນທະປະຈຳປີ', frequency: 'YEARLY', sort_order: 3 },
-] as const;
-
 interface Sample {
   code: string;
   project: string;
-  type: (typeof TYPES)[number]['code'];
+  type: ObligationTypeCode;
   amount: number;
   period: [string, string];
   due: string;
@@ -70,15 +65,7 @@ export async function seedObligations(
     update: {},
     create: { organization_id: orgId, code: 'BCEL', name: 'BCEL' },
   });
-  const typeId = new Map<string, bigint>();
-  for (const t of TYPES) {
-    const row = await prisma.obligationType.upsert({
-      where: { organization_id_code: { organization_id: orgId, code: t.code } },
-      update: { name: t.name, frequency: t.frequency, sort_order: t.sort_order, is_active: true },
-      create: { organization_id: orgId, code: t.code, name: t.name, frequency: t.frequency, sort_order: t.sort_order },
-    });
-    typeId.set(t.code, row.id);
-  }
+  const typeId = await seedObligationTypes(prisma, orgId);
 
   for (const [i, s] of SAMPLES.entries()) {
     const project = await prisma.project.findFirst({ where: { organization_id: orgId, code: s.project }, select: { id: true } });
@@ -208,5 +195,5 @@ export async function seedObligations(
       });
     }
   }
-  console.log(`  ✓ obligations: ${TYPES.length} types + ${SAMPLES.length} sample obligations (history, approval trail)`);
+  console.log(`  ✓ obligations: ${OBLIGATION_TYPES.length} types + ${SAMPLES.length} sample obligations (history, approval trail)`);
 }

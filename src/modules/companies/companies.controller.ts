@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import { orgOf, userOf } from '@/common/http/auth-context';
+import { orgOf, userOf, queryOf } from '@/common/http/auth-context';
 import { idOf } from '@/common/http/params';
 import { companyService } from '@/modules/companies/company.service';
 import type { DuplicatesQuery, ListCompaniesQuery } from '@/modules/companies/company.schema';
@@ -7,12 +7,12 @@ import type { DuplicatesQuery, ListCompaniesQuery } from '@/modules/companies/co
 export const companiesController = {
   /** GET /companies */
   async list(req: Request, res: Response): Promise<void> {
-    res.json(await companyService.list(orgOf(req), req.query as unknown as ListCompaniesQuery));
+    res.json(await companyService.list(orgOf(req), queryOf<ListCompaniesQuery>(req)));
   },
 
   /** GET /companies/duplicates — TIN / name look-alikes, for the registration form. */
   async duplicates(req: Request, res: Response): Promise<void> {
-    res.json({ items: await companyService.findDuplicates(orgOf(req), req.query as unknown as DuplicatesQuery) });
+    res.json({ items: await companyService.findDuplicates(orgOf(req), queryOf<DuplicatesQuery>(req)) });
   },
 
   /** GET /companies/:id */

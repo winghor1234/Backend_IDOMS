@@ -1,24 +1,5 @@
 import type { PolicyRule, PrincipalAttrs } from './types';
 
-/**
- * Stored-policy (ABAC) evaluator.
- *
- * A `Policy` refines the coarse RBAC permission-code gate with rules over
- * attributes of the caller (`principal`) and the resource under decision
- * (`resource`). Rules are matched by `action` + `subject` (with `*` wildcards),
- * then their `conditions` are checked against the eval context. **DENY wins**: a
- * single matching DENY overrides every ALLOW.
- *
- * Condition DSL (JSON), intentionally tiny and greppable:
- *   { "resource.branch_id": { "in": { "var": "principal.branchIds" } },
- *     "resource.organization_id": { "eq": { "var": "principal.organizationId" } },
- *     "resource.total_cents": { "lte": 100000 } }
- * Each key is a dot-path into `{ principal, resource }`. Each value is a literal
- * (implicit `eq`) or an operator object. An operand may be a literal or
- * `{ "var": "<path>" }` resolved from the context. All entries AND together;
- * null/empty conditions always match. Swap this file for `@casl/ability` +
- * `@casl/prisma` if you outgrow it — nothing else in the library changes.
- */
 
 export interface PolicyEvalContext {
   principal: PrincipalAttrs;
@@ -110,11 +91,7 @@ export interface PolicyOutcome {
   allowed: boolean | null;
 }
 
-/**
- * Evaluate all applicable policies for one (action, subject). DENY-wins: if any
- * matching rule denies, the outcome is `false` regardless of ALLOWs. Otherwise
- * `true` if any ALLOW matched, else `null` (no opinion — defer to RBAC).
- */
+
 export function evaluatePolicies(
   policies: readonly PolicyRule[],
   action: string,

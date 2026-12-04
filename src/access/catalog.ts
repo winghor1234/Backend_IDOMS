@@ -12,11 +12,6 @@ export interface PermissionSeed {
 }
 
 export interface RoleSeed {
-  /**
-   * Stable SLUG (`role_owner`, …) so re-seeding is idempotent — deliberately NOT the row's
-   * primary key, which Postgres assigns via `autoincrement()`. The seeder resolves this slug
-   * to the generated `Role.id`; nothing outside seeding should treat it as an entity id.
-   */
   id: string;
   name: string;
   description: string;

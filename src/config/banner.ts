@@ -1,19 +1,6 @@
 import { networkInterfaces } from 'node:os';
 import { env } from '@/config/env';
 
-/**
- * Pretty boot summary, printed once to stdout after the server starts listening.
- *
- * This is the one place besides env.ts that writes to stdout directly instead of
- * through the pino logger: a banner must render as a clean block, with no per-line
- * timestamp/level prefix. Presentation only. The DB password is masked before print.
- */
-
-// ANSI colour — only when writing to a real dev terminal. Piping `npm run dev`
-// to a file or CI (or setting NO_COLOR) strips it so no raw escape codes leak;
-// FORCE_COLOR re-enables it for pipelines that do render ANSI. This banner and
-// env.ts are the only deliberate readers of process.env — colour is a terminal
-// signal, not app config.
 const useColor =
   env.isDev &&
   !process.env.NO_COLOR &&
@@ -43,12 +30,7 @@ function lanAddress(): string | null {
   return null;
 }
 
-/**
- * Render a DB connection string safely for display: `scheme://user:••••@host:port/db`.
- * The password is masked and the query string is dropped — it's noise here and can
- * carry secrets (e.g. `?sslpassword=`). Falls back to a plain password mask if the
- * URL can't be parsed.
- */
+
 function maskDbUrl(url: string): string {
   try {
     const u = new URL(url);

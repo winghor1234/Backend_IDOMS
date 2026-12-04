@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import { orgOf, userOf } from '@/common/http/auth-context';
+import { orgOf, userOf, queryOf } from '@/common/http/auth-context';
 import { idOf } from '@/common/http/params';
 import { certificateService } from '@/modules/certificates/certificate.service';
 import type { ListCertificatesQuery } from '@/modules/certificates/certificate.schema';
@@ -7,7 +7,7 @@ import type { ListCertificatesQuery } from '@/modules/certificates/certificate.s
 export const certificatesController = {
   /** GET /certificates */
   async list(req: Request, res: Response): Promise<void> {
-    res.json(await certificateService.list(orgOf(req), req.query as unknown as ListCertificatesQuery));
+    res.json(await certificateService.list(orgOf(req), queryOf<ListCertificatesQuery>(req)));
   },
 
   /** GET /certificates/ready — closed obligations still without a certificate. */

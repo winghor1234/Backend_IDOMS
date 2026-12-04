@@ -22,6 +22,7 @@ import {
   OBJECTABLE,
   isEditable,
   isOverdue,
+  objectionTakeOff,
   OPEN,
   periodKeyOf,
   STAGE_STATUSES,
@@ -293,6 +294,31 @@ export class ObligationService {
     await repo.addHistory({ obligation_id: o.id, from_status: o.status, to_status: to, action, note: note ?? null, actor_id: actorId });
   }
 
+  /** A history row that keeps the status (a review step, a returned escalation). */
+  private keepStatus(repo: ObligationRepository, o: { id: bigint; status: ObligationStatus }, action: string, actorId: bigint, note?: string) {
+    return repo.addHistory({ obligation_id: o.id, from_status: o.status, to_status: o.status, action, note: note ?? null, actor_id: actorId });
+  }
+
+  /** Decide the open approval step; a step that only advances the chain is logged as REVIEW. */
+  private async decideStep(
+    tx: Parameters<ApprovalService['decideForEntity']>[0],
+    organizationId: bigint,
+    actor: Actor,
+    o: { id: bigint; status: ObligationStatus },
+    decision: Decision,
+    comment?: string,
+  ) {
+    const { outcome } = await this.approvals.decideForEntity(tx, ENTITY, o.id, {
+      organizationId,
+      actorId: actor.id,
+      permissions: actor.permissions,
+      decision,
+      comment,
+    });
+    if (outcome === 'ADVANCED') await this.keepStatus(this.repo.withDb(tx), o, 'REVIEW', actor.id, comment);
+    return outcome;
+  }
+
   private audit(o: { id: bigint; code: string; status: ObligationStatus }, to: ObligationStatus) {
     recordAudit({
       action: AuditAction.UPDATE,
@@ -334,13 +360,7 @@ export class ObligationService {
     if (o.status === 'OBJECTION') return this.decideObjection(organizationId, actor, o, decision, comment);
     if (o.status !== 'REVIEW') throw new ConflictError('This obligation is not waiting for approval');
     const to = await withTransaction(async (tx) => {
-      const { outcome } = await this.approvals.decideForEntity(tx, ENTITY, id, {
-        organizationId,
-        actorId: actor.id,
-        permissions: actor.permissions,
-        decision,
-        comment,
-      });
+      const outcome = await this.decideStep(tx, organizationId, actor, o, decision, comment);
       const repo = this.repo.withDb(tx);
       const now = new Date();
       if (outcome === 'APPROVED') {
@@ -353,7 +373,6 @@ export class ObligationService {
         await this.move(repo, o, 'RETURNED', 'RETURN', actor.id, {}, comment);
         return 'RETURNED' as const;
       }
-      await repo.addHistory({ obligation_id: o.id, from_status: o.status, to_status: o.status, action: 'REVIEW', note: comment ?? null, actor_id: actor.id });
       return null;
     });
     if (to) this.audit(o, to);
@@ -379,20 +398,13 @@ export class ObligationService {
     comment?: string,
   ): Promise<ObligationDetailView> {
     const escalated = await withTransaction(async (tx) => {
-      const { outcome } = await this.approvals.decideForEntity(tx, ENTITY, o.id, {
-        organizationId,
-        actorId: actor.id,
-        permissions: actor.permissions,
-        decision,
-        comment,
-      });
+      const outcome = await this.decideStep(tx, organizationId, actor, o, decision, comment);
       const repo = this.repo.withDb(tx);
       if (outcome === 'APPROVED') {
         await this.move(repo, o, 'ESCALATED', 'ESCALATE', actor.id, {}, comment);
         return true;
       }
-      const action = outcome === 'RETURNED' ? 'ESCALATION_RETURNED' : 'REVIEW';
-      await repo.addHistory({ obligation_id: o.id, from_status: o.status, to_status: o.status, action, note: comment ?? null, actor_id: actor.id });
+      if (outcome === 'RETURNED') await this.keepStatus(repo, o, 'ESCALATION_RETURNED', actor.id, comment);
       return false;
     });
     if (escalated) this.audit(o, 'ESCALATED');
@@ -453,18 +465,9 @@ export class ObligationService {
     comment?: string,
   ): Promise<ObligationDetailView> {
     const to = await withTransaction(async (tx) => {
-      const { outcome } = await this.approvals.decideForEntity(tx, ENTITY, o.id, {
-        organizationId,
-        actorId: actor.id,
-        permissions: actor.permissions,
-        decision,
-        comment,
-      });
+      const outcome = await this.decideStep(tx, organizationId, actor, o, decision, comment);
+      if (outcome === 'ADVANCED') return null;
       const repo = this.repo.withDb(tx);
-      if (outcome === 'ADVANCED') {
-        await repo.addHistory({ obligation_id: o.id, from_status: o.status, to_status: o.status, action: 'REVIEW', note: comment ?? null, actor_id: actor.id });
-        return null;
-      }
       const req = await repo.findPendingObjection(o.id);
       const now = new Date();
       if (outcome === 'RETURNED') {
@@ -473,15 +476,7 @@ export class ObligationService {
         await this.move(repo, o, back, 'OBJECTION_REJECTED', actor.id, { previous_status: null }, comment);
         return back;
       }
-      const takeOff = !req
-        ? 0n
-        : req.type === 'WAIVER'
-          ? o.balance
-          : req.type === 'EXTENSION'
-            ? 0n
-            : (req.requested_amount ?? 0n) > o.balance
-              ? o.balance
-              : (req.requested_amount ?? 0n);
+      const takeOff = req ? objectionTakeOff(req.type, req.requested_amount, o.balance) : 0n;
       const waived = o.waived_total + takeOff;
       const balance = o.amount - waived - o.paid_total;
       const next = balance <= 0n ? ('CLOSED' as const) : ('NOTIFIED' as const);

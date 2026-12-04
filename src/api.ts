@@ -24,12 +24,7 @@ import { reportsRoutes } from '@/modules/reports/reports.routes';
 import { remindersRoutes } from '@/modules/reminders/reminders.routes';
 import { projectsRoutes } from '@/modules/projects/projects.routes';
 
-/**
- * Families the resources are grouped into for display. Ordered — the service index
- * renders them in this sequence, which is deliberately independent of the mount order
- * below (see `API_RESOURCES`): mounting is about which router wins a prefix match,
- * grouping is about how a newcomer reads the whole surface at a glance.
- */
+
 export const API_CATEGORIES = [
   {
     id: 'identity',
@@ -57,34 +52,15 @@ export type ApiCategory = (typeof API_CATEGORIES)[number]['id'];
 
 /** One mounted feature router, plus the metadata the service index renders. */
 export interface ApiResource {
-  /** Path segment mounted under `API_PREFIX`. Leading slash, no trailing slash. */
   path: string;
-  /** Which `API_CATEGORIES` family this resource is listed under. Display only. */
   category: ApiCategory;
-  /** Human title for the landing page / JSON index. */
   label: string;
-  /** One line describing what the resource is for. */
   description: string;
-  /**
-   * True when every route in the module sits behind a bearer token. False where the
-   * module has publicly reachable routes, such as the sign-in flow and health probes.
-   */
   auth: boolean;
   router: Router;
 }
 
-/**
- * The /api/v1 surface — the ONLY place that knows the URL layout. The router below is
- * built from this array and `GET /` renders the same array, so the published service
- * index can never drift from what is actually mounted.
- *
- * Adding a module = one entry here + the module folder.
- *
- * ORDER IS LOAD-BEARING: Express matches mounts in registration order, so entries must
- * stay in the sequence below. In particular do NOT sort this array by `category` to make
- * it match the rendered grouping — the index groups a copy at render time precisely so
- * this array never has to move.
- */
+
 export const API_RESOURCES: readonly ApiResource[] = [
   {
     path: '/auth',

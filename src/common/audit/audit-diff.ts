@@ -7,15 +7,7 @@ import {
   redactValue,
 } from '@/common/audit/audit-redact';
 
-/**
- * Field-level diffing for the audit trail. Pure — no request, no Prisma — so the whole
- * matrix (type coercion, noise fields, sensitive keys) is unit-testable without a DB.
- */
 
-/**
- * Columns that change on every write and mean nothing to a reader. Left in, every edit
- * would report "updated_at changed" and the real change would be buried.
- */
 const NOISE_FIELDS = new Set([
   'updated_at',
   'created_at',
@@ -26,14 +18,7 @@ const NOISE_FIELDS = new Set([
   'search_vector',
 ]);
 
-/**
- * Compare two scalars the way a *user* would, not the way JS does.
- *
- * Prisma hands back `Decimal` for money and `Date` for timestamps, and a PATCH body
- * carries strings. Without normalising, saving a form without touching it reports every
- * numeric field as changed (`600` vs `"600"`) — the single fastest way to make an
- * activity log worthless.
- */
+
 function normalize(value: unknown): unknown {
   if (value === null || value === undefined) return null;
   if (value instanceof Date) return value.getTime();
@@ -76,14 +61,7 @@ export interface DiffOptions {
   only?: readonly string[];
 }
 
-/**
- * The field-level diff between two rows.
- *
- * Fields present in `after` but absent from `before` count as changes from null (a
- * create); fields absent from `after` are NOT reported, because a PATCH body legitimately
- * omits everything it isn't touching, and treating that as "set to null" would invent
- * changes that never happened.
- */
+
 export function diffRecords(
   before: Record<string, unknown> | null | undefined,
   after: Record<string, unknown> | null | undefined,
@@ -110,14 +88,7 @@ export function diffRecords(
   return changes;
 }
 
-/**
- * Whether a change can be offered as "change it back".
- *
- * Conservative on purpose: a restore re-applies `from` values through the owning
- * service, so anything we can't hand back as a plain scalar — a relation array, a
- * redacted secret, a nested object — disqualifies the whole event rather than half-
- * restoring it.
- */
+
 export function isReversible(changes: readonly FieldChange[]): boolean {
   if (changes.length === 0) return false;
   return changes.every((c) => {

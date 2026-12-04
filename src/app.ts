@@ -30,11 +30,6 @@ import { apiV1Router } from '@/api';
 import { healthRoutes } from '@/modules/health/health.routes';
 import { rootRoutes } from '@/modules/root/root.routes';
 
-/**
- * Builds and wires the Express app. Middleware ORDER matters and reads top-down:
- * correlate + measure + log → secure + parse → probes/docs (open) → global rate
- * limit + versioned API → 404 → error handler (always last).
- */
 export function createApp(): Express {
   const app = express();
   app.disable('x-powered-by');
@@ -57,10 +52,7 @@ export function createApp(): Express {
   app.use(express.urlencoded({ extended: false, limit: BODY_LIMIT }));
   app.use(cookieParser());
   app.use(hppMiddleware);
-  // Which language vendor-authored text should resolve into. Header/query only, no I/O —
-  // see the middleware for why this is per-request and not a stored preference. Sits after
-  // `hpp` so a repeated `?locale=` is already collapsed, and ahead of every router so it
-  // reads the raw query before `validate()` strips undeclared keys.
+  
   app.use(contentLocale);
 
   // Root landing page — system info (browser) or JSON service index (API clients).
@@ -75,10 +67,6 @@ export function createApp(): Express {
     app.use('/uploads', express.static(env.UPLOAD_DIR, { index: false, maxAge: '1h' }));
   }
 
-  // Country flags, one SVG per ISO 3166-1 alpha-2 code. A repo asset, not tenant data, so this
-  // mount is unconditional (unlike /uploads above, it doesn't depend on STORAGE_DRIVER): 250
-  // files that change when the world changes, never per tenant, so they are cached hard and
-  // never touch `/uploads`. `common/geo/countries.ts` is the index into them.
   app.use(
     '/static/flags',
     express.static(resolve(dirname(fileURLToPath(import.meta.url)), '../assets/images/flags'), {
@@ -91,9 +79,7 @@ export function createApp(): Express {
   // API docs.
   setupSwagger(app);
 
-  // Coarse global rate limit, an audit buffer, then the versioned API. `auditContext`
-  // sits here rather than at the top so probes, docs and static uploads never open one;
-  // it must wrap the whole API, because the buffer has to exist before any service runs.
+  
   app.use(API_PREFIX, globalLimiter, auditContext, apiV1Router);
 
   // Fallthrough 404 + centralized error translation.

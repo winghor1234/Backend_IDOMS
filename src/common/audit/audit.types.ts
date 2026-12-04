@@ -1,9 +1,6 @@
 import type { AuditAction, AuditActorType, AuditSeverity } from '@/generated/prisma/client';
 
-/**
- * One changed field, already redacted. This — not the full row snapshot — is what the
- * Activity UI renders, so the shape is deliberately tiny and JSON-safe.
- */
+
 export interface FieldChange {
   field: string;
   from: unknown;
@@ -22,11 +19,7 @@ export interface AuditActorSnapshot {
   isStaff: boolean;
 }
 
-/**
- * What a service passes to `recordAudit`. Everything about the request — actor, ip,
- * endpoint, timing — is filled in from the ambient request context, so a call site only
- * describes the *domain* change.
- */
+
 export interface AuditRecordInput {
   action: AuditAction;
   /** Registry key, e.g. `org_currency`. Use `AUDIT_ENTITY` rather than a bare string. */
@@ -53,27 +46,9 @@ export interface AuditRecordInput {
   /** Whether Activity may offer "change it back". Defaults to false. */
   reversible?: boolean;
 
-  /**
-   * The org, for rows written without an org context: jobs and seeds, sign-in, and self-scoped
-   * routes (`/me/*`), whose `authGuard` loads none. When the request has an org context, that
-   * wins and this is ignored.
-   */
+
   organizationId?: bigint | null;
 
-  /**
-   * Who acted, when the request cannot say.
-   *
-   * `actorOf` normally reads `req.authContext` (a user) or `req.auth` (platform staff). Two cases
-   * need saying here instead:
-   * - Sign-in, where the caller is anonymous until the moment the row is written. A LOGIN row
-   *   would otherwise be attributed to SYSTEM with no name — the opposite of the fact it records.
-   * - Self-scoped routes (`/me/*`, passkeys) run `authGuard` alone: `req.auth` with no org context,
-   *   which on its own reads as platform staff. Naming the signed-in user here records them acting
-   *   on their own account instead.
-   *
-   * Never outranks the request's own identity: ignored once an org context is loaded, and on an
-   * authenticated request honoured only when it names that same user, so it cannot spoof anyone.
-   */
   actor?: {
     userId: bigint | null;
     name?: string | null;

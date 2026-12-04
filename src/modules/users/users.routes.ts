@@ -26,20 +26,8 @@ import {
   usernameAvailableQuery,
 } from '@/modules/users/users.schema';
 
-/**
- * Changing a staff member's barcode needs this ON TOP of `platform.users.manage` /
- * `platform.users.invite`. Applied via `requireBarcodeWrite`, which inspects the body's
- * `barcode` and only fires on an actual CHANGE — see `users.barcode-guard.ts`.
- */
-const PERM_BARCODE = 'platform.users.barcode';
 
-/**
- * Mounted at /api/v1/users. Detail/mutation routes are keyed by USER id (how the
- * admin portal navigates + mutates), resolving the membership within the org.
- * Literal paths are declared BEFORE '/:id' so Express doesn't capture them.
- * Each route composes authGuard → requirePermission(code) → validate(schema) →
- * asyncHandler(controller).
- */
+const PERM_BARCODE = 'platform.users.barcode';
 export const usersRoutes = Router();
 
 // ---- Collection + literal paths ----

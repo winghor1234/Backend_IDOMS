@@ -75,7 +75,7 @@ export function toAccessStatus(
   return org.deleted_at ? OrganizationStatus.ARCHIVED : org.status;
 }
 
-/** Options for {@link OrganizationService.loadContext}. */
+// /** Options for {@link OrganizationService.loadContext}. */
 export interface LoadContextOptions {
   /**
    * Resolve the context even when the org is SUSPENDED/ARCHIVED or the membership is

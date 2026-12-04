@@ -5,6 +5,7 @@ import {
   dayAfter,
   isEditable,
   isOverdue,
+  objectionTakeOff,
   periodKeyOf,
   stageOf,
 } from '@/modules/obligations/obligation.rules';
@@ -62,5 +63,12 @@ describe('obligation rules', () => {
     expect(cycleAmount(5_000_000n, 'MONTHLY')).toBe(5_000_000n);
     expect(cycleAmount(5_000_000n, 'QUARTERLY')).toBe(15_000_000n);
     expect(cycleAmount(5_000_000n, 'YEARLY')).toBe(60_000_000n);
+  });
+
+  it('an approved objection takes off the right amount', () => {
+    expect(objectionTakeOff('WAIVER', null, 900n)).toBe(900n);
+    expect(objectionTakeOff('EXTENSION', 500n, 900n)).toBe(0n);
+    expect(objectionTakeOff('REDUCTION', 300n, 900n)).toBe(300n);
+    expect(objectionTakeOff('OBJECTION', 5_000n, 900n)).toBe(900n);
   });
 });

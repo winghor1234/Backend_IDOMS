@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import { orgOf, userOf } from '@/common/http/auth-context';
+import { orgOf, userOf, queryOf } from '@/common/http/auth-context';
 import { permissionCodesOf } from '@/access';
 import { idOf } from '@/common/http/params';
 import { obligationService } from '@/modules/obligations/obligation.service';
@@ -11,7 +11,7 @@ const actorOf = async (req: Request) => ({ id: userOf(req), permissions: await p
 export const obligationsController = {
   /** GET /obligations */
   async list(req: Request, res: Response): Promise<void> {
-    res.json(await obligationService.list(orgOf(req), req.query as unknown as ListObligationsQuery));
+    res.json(await obligationService.list(orgOf(req), queryOf<ListObligationsQuery>(req)));
   },
 
   /** GET /obligations/stats — dashboard figures. */

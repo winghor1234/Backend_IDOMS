@@ -2,26 +2,11 @@ import { definePermissionCatalog, type PermissionSeed, type RoleSeed } from '@/a
 
 export type { PermissionSeed, RoleSeed };
 
-// No generic CRUD modules are defined: the starter's real permissions are the explicit
-// PLATFORM_CODES + MODULES_CODES lists below. The `{module}.{view,create,…}` machinery is kept
-// as an extension point; nothing gates on it today.
-export const MODULE_CODES = [] as const;
-export type ModuleCode = (typeof MODULE_CODES)[number];
-
-export const MODULE_ACTIONS = ['view', 'create', 'update', 'delete', 'manage', 'reports'] as const;
-export type ModuleAction = (typeof MODULE_ACTIONS)[number];
-
 const PLATFORM_CODES = [
   'platform.users.read',
   'platform.users.invite',
   'platform.users.manage',
   'platform.users.remove',
-  // Change a staff member's BARCODE or regenerate their badge QR. Split out of
-  // `platform.users.manage` because a barcode is a scan key — the credential a badge scanner
-  // keys off — so a wrong one silently re-points a scan to the wrong person. Everything else
-  // about a member (role, branches, staff title/note) stays on `platform.users.manage`. Enforced
-  // on a CHANGE, not on the field's presence (see `users.barcode-guard.ts`), so a role without
-  // this code can still edit every other staff field through the same form.
   'platform.users.barcode',
   'platform.organizations.manage',
   'platform.organization.delete',
@@ -32,13 +17,8 @@ const PLATFORM_CODES = [
   'platform.branding.manage',
   'platform.audit.read',
   'platform.audit.export',
-  // System / Activity — the org-wide change history. Org-level rather than a module
-  // entitlement: "who changed this" is not a feature a plan should be able to switch off, and
-  // the answer has to exist even for an org that buys nothing else.
   'system.activity.read',
   'system.activity.export',
-  // Undoing a recorded change re-applies it through the owning service, so it is a
-  // WRITE on whatever it touches — kept separate from read for exactly that reason.
   'system.activity.restore',
   'platform.files.upload',
   'platform.notifications.read',
@@ -60,26 +40,18 @@ const PLATFORM_CODES = [
 
 export const MODULES_CODES = [
   'modules.audit',
-  // Trash umbrella capabilities, checked IN ADDITION to the code that owns the trashed
-  // resource: `restore` may undo a delete, `permanent_delete` may destroy the row for good.
   'modules.restore',
   'modules.permanent_delete',
 ];
 
-/**
- * Obligation-tracking domain (ລະບົບຕິດຕາມພັນທະ). Approval steps are gated by `*.review`
- * (REVIEWER step) and `*.approve` (APPROVER step); the same person may never decide two steps
- * of one request, nor a request they submitted (enforced in the approvals service).
- */
+/** Obligation tracking (ລະບົບຕິດຕາມພັນທະ): `<module>.read` to look, the rest to act. */
 export const INSPECTION_CODES = [
   'projects.read', // companies + projects (registration) — read
   'projects.manage', // register / edit / submit (ຝ່າຍຕິດຕາມພັນທະ)
-  'projects.review', // REVIEWER step of a registration (ຝ່າຍກວດກາ)
-  'projects.approve', // APPROVER step of a registration (ຝ່າຍກວດກາ)
   'obligations.read', // obligations (ລາຍການພັນທະ) — read
   'obligations.manage', // create / edit / submit / follow up (ຝ່າຍຕິດຕາມພັນທະ)
   'obligations.review', // REVIEWER step of an obligation (ຝ່າຍກວດກາ)
-  'obligations.approve', // APPROVER step of an obligation (ຝ່າຍກວດກາ)
+  'obligations.approve', // APPROVER step of an obligation (ຫົວໜ້າ)
   'payments.read', // payments, receipts and the finance page — read
   'payments.record', // "ບັນທຶກການຊຳລະ" on an obligation (ຝ່າຍຕິດຕາມພັນທະ)
   'payments.verify', // confirm a payment + receipt, or ask for evidence (ຝ່າຍການເງິນ)
@@ -92,8 +64,8 @@ export const INSPECTION_CODES = [
 
 const CATALOG = definePermissionCatalog({
   platformCodes: [...PLATFORM_CODES, ...MODULES_CODES, ...INSPECTION_CODES],
-  modules: MODULE_CODES,
-  moduleActions: MODULE_ACTIONS,
+  modules: [],
+  moduleActions: [],
 });
 
 export const ALL_PERMISSIONS: PermissionSeed[] = CATALOG.permissions;
@@ -122,22 +94,10 @@ export const SYSTEM_ROLES: RoleSeed[] = [
   {
     id: 'role_admin',
     name: 'Admin',
-    description: 'Manage users, settings, and reports. Cannot transfer ownership.',
+    description: 'System administrator: users, roles, settings and every module. Cannot delete the organization or transfer ownership.',
     grants: ALL_PERMISSION_CODES.filter((c) => !DANGER_ZONE_CODES.includes(c)),
   },
-  {
-    id: 'role_manager',
-    name: 'Manager',
-    description: 'All Admin powers for day-to-day operations. Cannot transfer ownership.',
-    grants: ALL_PERMISSION_CODES.filter((c) => !DANGER_ZONE_CODES.includes(c)),
-  },
-  {
-    id: 'role_member',
-    name: 'Member',
-    description: 'Read-only access to most areas. Good for analysts.',
-    grants: MEMBER_GRANTS,
-  },
-  // The three departments of the Department of Environmental Inspection (answers 1.2 / 1.8).
+  // The obligation-tracking roles: tracking, inspection (reviewer), head (approver), finance, executive.
   {
     id: 'role_tracking',
     name: 'ຝ່າຍຕິດຕາມພັນທະ',
@@ -161,11 +121,10 @@ export const SYSTEM_ROLES: RoleSeed[] = [
   {
     id: 'role_inspection',
     name: 'ຝ່າຍກວດກາ',
-    description: 'Inspection: checks registrations, obligations and escalations (REVIEWER step); may return them.',
+    description: 'Inspection: checks obligations, escalations and objections (REVIEWER step); may return them.',
     grants: [
       ...MEMBER_GRANTS,
       'projects.read',
-      'projects.review',
       'obligations.read',
       'obligations.review',
       'certificates.read',
@@ -176,11 +135,10 @@ export const SYSTEM_ROLES: RoleSeed[] = [
   {
     id: 'role_head',
     name: 'ຫົວໜ້າ (ຜູ້ອະນຸມັດ)',
-    description: 'Head: approves registrations, obligations and escalations (APPROVER step).',
+    description: 'Head: approves obligations, escalations and objections; signs certificates (APPROVER step).',
     grants: [
       ...MEMBER_GRANTS,
       'projects.read',
-      'projects.approve',
       'obligations.read',
       'obligations.approve',
       'payments.read',

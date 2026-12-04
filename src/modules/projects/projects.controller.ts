@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import { orgOf, userOf } from '@/common/http/auth-context';
+import { orgOf, userOf, queryOf } from '@/common/http/auth-context';
 import { idOf } from '@/common/http/params';
 import { projectService } from '@/modules/projects/project.service';
 import type { ListProjectsQuery } from '@/modules/projects/project.schema';
@@ -7,7 +7,7 @@ import type { ListProjectsQuery } from '@/modules/projects/project.schema';
 export const projectsController = {
   /** GET /projects */
   async list(req: Request, res: Response): Promise<void> {
-    res.json(await projectService.list(orgOf(req), userOf(req), req.query as unknown as ListProjectsQuery));
+    res.json(await projectService.list(orgOf(req), userOf(req), queryOf<ListProjectsQuery>(req)));
   },
 
   /** POST /projects — register a project (with an existing or a new company). */

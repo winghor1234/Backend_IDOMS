@@ -1,4 +1,4 @@
-import type { Frequency, ObligationStatus } from '@/generated/prisma/client';
+import type { Frequency, ObjectionType, ObligationStatus } from '@/generated/prisma/client';
 
 /**
  * The six stages of the prototype pipeline (ຂັ້ນຕອນຂອງພັນທະ). Each status sits in one stage;
@@ -81,3 +81,11 @@ export const cycleAmount = (perMonth: bigint, frequency: Frequency): bigint =>
 /** `2026-11-30` → `2611` (the OB-YYMM-NNNN period key). */
 export const periodKeyOf = (d: Date): string =>
   `${String(d.getUTCFullYear()).slice(2)}${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+
+/** What an approved objection takes off: a waiver the whole balance, an extension nothing, otherwise the request (capped). */
+export function objectionTakeOff(type: ObjectionType, requested: bigint | null, balance: bigint): bigint {
+  if (type === 'WAIVER') return balance;
+  if (type === 'EXTENSION') return 0n;
+  const asked = requested ?? 0n;
+  return asked > balance ? balance : asked;
+}

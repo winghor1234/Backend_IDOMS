@@ -1,28 +1,6 @@
 import { SessionRevokedError } from '@/common/errors';
 
-/**
- * Makes "sign out this device" actually stop that device.
- *
- * Access tokens are self-contained JWTs, so revoking a Session row only kills the
- * REFRESH path: the signed-out browser still holds an access token that verifies
- * fine, and it keeps creating, editing and reading for the rest of that token's
- * lifetime (15 minutes by default). That is the bug this module closes — `authGuard`
- * asks here, on every authenticated request, whether the token's session (`sid`) is
- * still live, so a revoked device is bounced to the login screen on its very next
- * action.
- *
- * WHY A CACHE: the question is a primary-key read, but it now sits on the hot path of
- * every authenticated request. Live answers are cached for a few seconds; dead ones
- * for longer than any access token can live, because a revoked session never comes
- * back. Revocation still feels INSTANT rather than TTL-delayed, because every revoke
- * path in this process reports itself here (`noteSessionRevoked` /
- * `noteUserSessionsRevoked`) and poisons the entry on the spot — the TTL only bounds
- * staleness for a revoke performed by a DIFFERENT instance.
- *
- * PORTABILITY: the library ships with no reader. An app that never calls
- * `setSessionStateReader` keeps the old stateless behaviour; this app wires the
- * Prisma-backed one from `modules/auth/auth.repository.ts`.
- */
+
 
 /** The only three columns the decision needs. */
 export interface SessionLiveness {
@@ -110,11 +88,6 @@ export function noteSessionRevoked(sessionId: bigint): void {
   });
 }
 
-/**
- * Bulk revoke (logout-all / sign out other devices / password change). Only cached
- * sessions can be poisoned, which is exactly the right set: anything not cached will
- * be read fresh from the database on its next request and find itself revoked.
- */
 export function noteUserSessionsRevoked(userId: bigint, exceptSessionId?: bigint | null): void {
   const until = Date.now() + DEAD_TTL_MS;
   for (const [key, entry] of cache) {

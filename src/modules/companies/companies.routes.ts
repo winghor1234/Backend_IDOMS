@@ -2,13 +2,7 @@ import { Router } from 'express';
 import { asyncHandler } from '@/common/utils/asyncHandler';
 import { authGuard, requirePermission, validate } from '@/common/middleware';
 import { companiesController } from '@/modules/companies/companies.controller';
-import {
-  companyIdParam,
-  duplicatesQuery,
-  listCompaniesQuery,
-  primaryContactSchema,
-  updateCompanySchema,
-} from '@/modules/companies/company.schema';
+import { companyIdParam, duplicatesQuery, listCompaniesQuery, primaryContactSchema, updateCompanySchema, } from '@/modules/companies/company.schema';
 
 /** Mounted at /api/v1/companies — ໜ່ວຍທຸລະກິດ. Created through `POST /projects` (registration). */
 export const companiesRoutes = Router();

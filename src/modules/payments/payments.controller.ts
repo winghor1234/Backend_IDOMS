@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import { orgOf, userOf } from '@/common/http/auth-context';
+import { orgOf, userOf, queryOf } from '@/common/http/auth-context';
 import { idOf } from '@/common/http/params';
 import { paymentService } from '@/modules/payments/payment.service';
 import type { ListPaymentsQuery } from '@/modules/payments/payment.schema';
@@ -7,7 +7,7 @@ import type { ListPaymentsQuery } from '@/modules/payments/payment.schema';
 export const paymentsController = {
   /** GET /payments — the verify queue (`status=PENDING_VERIFY`) and the receipts (`VERIFIED`). */
   async list(req: Request, res: Response): Promise<void> {
-    res.json(await paymentService.list(orgOf(req), req.query as unknown as ListPaymentsQuery));
+    res.json(await paymentService.list(orgOf(req), queryOf<ListPaymentsQuery>(req)));
   },
 
   /** GET /payments/summary — the finance KPIs. */

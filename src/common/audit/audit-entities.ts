@@ -1,13 +1,4 @@
-/**
- * The registry of things that can appear in the change history.
- *
- * `entity_type` is a free-form column, which is exactly why this file exists: without a
- * fixed vocabulary the Activity filters fill up with `Role`, `role` and `roles` as three
- * separate options, and the per-record History drawer silently finds nothing because the
- * page that writes the row and the page that reads it disagree about the spelling.
- *
- * Values are snake_case singular, matching the table they describe.
- */
+
 export const AUDIT_ENTITY = {
   // Platform core
   ORGANIZATION: 'organization',
@@ -36,13 +27,7 @@ export const AUDIT_ENTITY = {
 
 export type AuditEntity = (typeof AUDIT_ENTITY)[keyof typeof AUDIT_ENTITY];
 
-/**
- * Where a record of this type lives in the admin portal, as a path template. The
- * Activity row's "Open record" link is built from this, which is the difference between
- * a history you read and a history you can act on.
- *
- * `:id` is substituted with `entity_id`. Types absent from the map simply have no link.
- */
+
 const ENTITY_ROUTES: Partial<Record<AuditEntity, string>> = {
   // Singleton — the org is implied by the caller's token, so no `:id` segment.
   [AUDIT_ENTITY.ORGANIZATION]: '/platform/organization',
