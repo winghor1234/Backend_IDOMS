@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { paginationQuery } from '@/common/utils/pagination';
 import { zId } from '@/common/validation/id-schema';
+import { sortQuery } from '@/common/utils/sorting';
+
+export const PAYMENT_SORT_FIELDS = ['created_at', 'paid_date', 'verified_at', 'amount', 'code', 'company_name'] as const;
 
 export const PAYMENT_CHANNELS = ['BANK_TRANSFER', 'CASH', 'TAXRIS', 'OTHER'] as const;
 export const PAYMENT_STATUSES = ['PENDING_VERIFY', 'NEED_EVIDENCE', 'VERIFIED', 'REJECTED'] as const;
@@ -23,6 +26,7 @@ export const listPaymentsQuery = paginationQuery.extend({
   status: z.enum(PAYMENT_STATUSES).optional(),
   /** Payment code, receipt number or company name. */
   q: z.string().trim().min(1).max(120).optional(),
+  ...sortQuery(PAYMENT_SORT_FIELDS, 'created_at'),
 });
 
 export const paymentIdParam = z.object({ id: zId() });

@@ -1,5 +1,7 @@
 import type { CertificateStatus, Prisma } from '@/generated/prisma/client';
 import { BaseRepository } from '@/infra/prisma';
+import { orderByOf, type SortOrder } from '@/common/utils/sorting';
+import type { CERTIFICATE_SORT_FIELDS } from './certificate.schema';
 
 const certificateInclude = {
   project: { select: { id: true, code: true, name: true, company: { select: { id: true, name: true, tin: true } } } },
@@ -7,6 +9,16 @@ const certificateInclude = {
 } satisfies Prisma.CertificateInclude;
 
 export type CertificateRow = Prisma.CertificateGetPayload<{ include: typeof certificateInclude }>;
+
+type CertificateSortField = (typeof CERTIFICATE_SORT_FIELDS)[number];
+
+const SORT_COLUMNS: Record<CertificateSortField, (o: SortOrder) => Prisma.CertificateOrderByWithRelationInput> = {
+  created_at: (o) => ({ created_at: o }),
+  signed_at: (o) => ({ signed_at: o }),
+  amount: (o) => ({ amount: o }),
+  code: (o) => ({ code: o }),
+  company_name: (o) => ({ project: { company: { name: o } } }),
+};
 
 /** A certificate that still counts — anything but REVOKED blocks issuing another. */
 const LIVE: CertificateStatus[] = ['DRAFT', 'PENDING_SIGN', 'ISSUED'];
@@ -20,7 +32,10 @@ const readyWhere = (organizationId: bigint): Prisma.ObligationWhereInput => ({
 });
 
 export class CertificateRepository extends BaseRepository {
-  list(organizationId: bigint, f: { status?: CertificateStatus; q?: string; limit: number; offset: number }) {
+  list(
+    organizationId: bigint,
+    f: { status?: CertificateStatus; q?: string; sort: CertificateSortField; order: SortOrder; limit: number; offset: number },
+  ) {
     const where: Prisma.CertificateWhereInput = {
       organization_id: organizationId,
       ...(f.status ? { status: f.status } : {}),
@@ -37,7 +52,7 @@ export class CertificateRepository extends BaseRepository {
       this.db.certificate.findMany({
         where,
         include: certificateInclude,
-        orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+        orderBy: orderByOf(SORT_COLUMNS, f.sort, f.order),
         take: f.limit,
         skip: f.offset,
       }),

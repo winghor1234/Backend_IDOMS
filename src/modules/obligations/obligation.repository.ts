@@ -1,5 +1,7 @@
 import type { ObligationStatus, Prisma } from '@/generated/prisma/client';
 import { BaseRepository } from '@/infra/prisma';
+import { orderByOf, type SortOrder } from '@/common/utils/sorting';
+import type { OBLIGATION_SORT_FIELDS } from './obligation.schema';
 
 const listInclude = {
   project: { select: { id: true, code: true, name: true, sector: true, province: true, company: { select: { id: true, name: true, tin: true } } } },
@@ -50,9 +52,22 @@ export interface ObligationListFilter {
   /** Past due and still owing (`OPEN` statuses): due_date before `overdueBefore`. */
   overdueBefore?: Date;
   openStatuses?: readonly ObligationStatus[];
+  sort?: ObligationSortField;
+  order?: SortOrder;
   limit: number;
   offset: number;
 }
+
+type ObligationSortField = (typeof OBLIGATION_SORT_FIELDS)[number];
+
+const SORT_COLUMNS: Record<ObligationSortField, (o: SortOrder) => Prisma.ObligationOrderByWithRelationInput> = {
+  due_date: (o) => ({ due_date: o }),
+  amount: (o) => ({ amount: o }),
+  balance: (o) => ({ balance: o }),
+  code: (o) => ({ code: o }),
+  company_name: (o) => ({ project: { company: { name: o } } }),
+  created_at: (o) => ({ created_at: o }),
+};
 
 /** Obligation (+ status history) and the obligation-type catalogue. Soft-deleted rows are hidden. */
 export class ObligationRepository extends BaseRepository {
@@ -80,7 +95,7 @@ export class ObligationRepository extends BaseRepository {
       this.db.obligation.findMany({
         where,
         include: listInclude,
-        orderBy: [{ due_date: 'asc' }, { id: 'desc' }],
+        orderBy: orderByOf(SORT_COLUMNS, f.sort ?? 'due_date', f.order ?? 'asc'),
         take: f.limit,
         skip: f.offset,
       }),

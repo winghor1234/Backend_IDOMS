@@ -88,6 +88,8 @@ export class ObligationService {
       statuses,
       project_id: query.project_id,
       ...(query.overdue ? { overdueBefore: todayUtc(), openStatuses: OPEN } : {}),
+      sort: query.sort,
+      order: query.order,
       limit: query.limit,
       offset: query.offset,
     });

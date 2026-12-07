@@ -1,5 +1,7 @@
 import type { ObligationStatus, PaymentStatus, Prisma } from '@/generated/prisma/client';
 import { BaseRepository } from '@/infra/prisma';
+import { orderByOf, type SortOrder } from '@/common/utils/sorting';
+import type { PAYMENT_SORT_FIELDS } from './payment.schema';
 
 const paymentInclude = {
   company: { select: { id: true, name: true, tin: true } },
@@ -22,12 +24,26 @@ const paymentInclude = {
 
 export type PaymentRow = Prisma.PaymentGetPayload<{ include: typeof paymentInclude }>;
 
+type PaymentSortField = (typeof PAYMENT_SORT_FIELDS)[number];
+
+const SORT_COLUMNS: Record<PaymentSortField, (o: SortOrder) => Prisma.PaymentOrderByWithRelationInput> = {
+  created_at: (o) => ({ created_at: o }),
+  paid_date: (o) => ({ paid_date: o }),
+  verified_at: (o) => ({ verified_at: o }),
+  amount: (o) => ({ amount: o }),
+  code: (o) => ({ code: o }),
+  company_name: (o) => ({ company: { name: o } }),
+};
+
 /** Obligation statuses that still owe money and are not with finance — "ຍັງຄ້າງຊຳລະ". */
 const OUTSTANDING: ObligationStatus[] = ['NOTIFIED', 'COLLECTING', 'ESCALATED', 'OBJECTION'];
 
 /** Payment (+ allocations), banks, and the sums behind the finance KPIs. */
 export class PaymentRepository extends BaseRepository {
-  list(organizationId: bigint, f: { status?: PaymentStatus; q?: string; limit: number; offset: number }) {
+  list(
+    organizationId: bigint,
+    f: { status?: PaymentStatus; q?: string; sort: PaymentSortField; order: SortOrder; limit: number; offset: number },
+  ) {
     const where: Prisma.PaymentWhereInput = {
       organization_id: organizationId,
       ...this.notDeleted,
@@ -46,8 +62,7 @@ export class PaymentRepository extends BaseRepository {
       this.db.payment.findMany({
         where,
         include: paymentInclude,
-        // The verify queue reads oldest first; receipts newest first.
-        orderBy: f.status === 'PENDING_VERIFY' ? [{ created_at: 'asc' }] : [{ updated_at: 'desc' }, { id: 'desc' }],
+        orderBy: orderByOf(SORT_COLUMNS, f.sort, f.order),
         take: f.limit,
         skip: f.offset,
       }),

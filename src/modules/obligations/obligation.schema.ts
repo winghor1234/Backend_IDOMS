@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { zId, zIdOptional } from '@/common/validation/id-schema';
 import { paginationQuery } from '@/common/utils/pagination';
+import { sortQuery } from '@/common/utils/sorting';
+
+export const OBLIGATION_SORT_FIELDS = ['due_date', 'amount', 'balance', 'code', 'company_name', 'created_at'] as const;
 
 export const OBLIGATION_STATUSES = [
   'DRAFT',
@@ -31,6 +34,7 @@ export const listObligationsQuery = paginationQuery.extend({
     .enum(['true', 'false'])
     .transform((v) => v === 'true')
     .optional(),
+  ...sortQuery(OBLIGATION_SORT_FIELDS, 'due_date', 'asc'),
 });
 
 export const obligationIdParam = z.object({ id: zId() });

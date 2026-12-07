@@ -1,13 +1,3 @@
-// Access-control platform schema (v2 redesign).
-//
-// Design rule: SOFT-DELETE IDENTITY, HARD-DELETE CONFIGURATION.
-//   • deleted_at kept on: User, OrganizationMember, Organization, Session, File
-//   • hard-deleted (no deleted_at): Role, RolePermission, Permission, Policy —
-//     killing the soft-delete × unique-index class of bug and the "deleted row still grants
-//     permission" hazard in the guard.
-// ABAC is RBAC (role → permission
-// codes) + branch scope + a stored Policy layer evaluated by the access library.
-// # native = build host; debian = oven/bun runtime; musl = optional alpine builds
 
 generator client {
   provider        = "prisma-client"
@@ -18,9 +8,6 @@ generator client {
 
 datasource db {
   provider   = "postgresql"
-  // pg_trgm backs every `@@index(..., type: Gin, ops: gin_trgm_ops)` below. Those are
-  // what make the `contains` + `mode: "insensitive"` list filters (which compile to
-  // `ILIKE '%q%'`) indexable — a btree cannot serve a leading-wildcard match.
   extensions = [pg_trgm]
 }
 
@@ -32,23 +19,14 @@ enum UserStatus {
   SUSPENDED
 }
 
-// An organization's ACCESS lifecycle. It is a deliberate staff decision, not something derived
-// from any other state: SUSPENDED cuts an organization off (abuse, non-payment handled
-// out of band), ARCHIVED schedules it for purge.
+
 enum OrganizationStatus {
   ACTIVE
   SUSPENDED
   ARCHIVED // scheduled for purge — see Organization.deletion_scheduled_at
 }
 
-/// Per-ORG access state for a membership, distinct from the platform-wide `UserStatus`.
-/// The two are separate axes and BOTH must be ACTIVE for access: `User.status` is the
-/// person (staff banning them everywhere), `OrganizationMember.status` is this one org.
-/// Without the split, deactivating a member of Org A locks them out of Org B — an
-/// org-scoped route writing a global column.
-///
-/// PENDING is deliberately absent: it is DERIVED from `accepted_at == null`, never
-/// stored, so an accepted invite can't contradict a PENDING status.
+
 enum MemberStatus {
   ACTIVE
   INACTIVE
@@ -127,17 +105,9 @@ model User {
   pending_email             String?
   pending_email_token_hash  String?
   pending_email_expires_at  DateTime?
-  // Single-use password reset grant, same shape as the staged email change above and the
-  // invite grant on OrganizationMember: only the HASH is stored, the raw token exists
-  // solely in the emailed link. ONE live grant per user — issuing a new one overwrites
-  // (and so kills) any outstanding link, and this single slot is deliberately shared by
-  // the admin-issued (/users/:id/send-password-reset) and self-service (/auth/forgot-
-  // password) flows. Consuming it NULLs the hash, which is what makes a link single-use.
   password_reset_token_hash String?
   password_reset_expires_at DateTime?
   last_login_at             DateTime?
-  /// Personal preferences (UI language, date format …) as JSON — moved here from the removed
-  /// `setting` table (key `me.preferences:<id>`). Read by /me and the mail locale resolver.
   preferences               Json?
   mfa_enabled               Boolean              @default(false)
   // TOTP two-factor auth. `mfa_secret` is the AES-256-GCM sealed base32 seed (see
@@ -688,19 +658,7 @@ model ApiKey {
 
 // ─── Usage metering (storage / email / API) ──────────────────────────────────
 
-// ─── Notify stack (outbox, attempts, platform delivery config) ───────────────
 
-/// The durable record that a message was MEANT to be sent.
-///
-/// Written in the same transaction as the business change that caused it, which is the
-/// whole point: an invite row and its email either both exist or neither does. Redis is
-/// only the timing wheel — Postgres owns state, and losing Redis costs redelivery and
-/// nothing else.
-///
-/// `payload` is CIPHERTEXT, not JSON anyone can read. A password-reset body contains a live
-/// reset URL, and this table is kept for 95 days, included in every backup, and readable by
-/// anyone operating notify-console — so a plaintext payload column would make a database
-/// read grant an account-takeover primitive. The workers hold the key; nothing else does.
 model NotificationOutbox {
   id              BigInt  @id @default(autoincrement())
   /// UUID. Doubles as the BullMQ job id, the Redis dedupe key and the UsageEvent
@@ -740,12 +698,6 @@ model NotificationOutbox {
   time_zone       String? @db.VarChar(64)
 
   // ── The clear projection ───────────────────────────────────────────────────────────
-  //
-  // Everything below is denormalized OUT of the seal (or reported back by the worker) so
-  // the send history can be listed, searched and filtered without the decryption key. The
-  // line these columns must not cross is the one the model docblock draws: an address is
-  // an identifier, a reset URL is a credential. Identifiers may live here; the four *Url
-  // fields never do, and `notify-history.redact.ts` keeps them out of the API too.
 
   /// The sealed `to`, projected in the clear at publish time. Without it "did we email
   /// this customer?" is unanswerable, because the address exists nowhere else in the row.

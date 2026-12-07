@@ -1,5 +1,7 @@
 import type { Prisma, ProjectStatus } from '@/generated/prisma/client';
 import { BaseRepository } from '@/infra/prisma';
+import { orderByOf, type SortOrder } from '@/common/utils/sorting';
+import type { PROJECT_SORT_FIELDS } from './project.schema';
 
 const listInclude = {
   company: { select: { id: true, name: true, tin: true } },
@@ -21,6 +23,15 @@ const detailInclude = {
 export type ProjectListRow = Prisma.ProjectGetPayload<{ include: typeof listInclude }>;
 export type ProjectDetailRow = Prisma.ProjectGetPayload<{ include: typeof detailInclude }>;
 
+type ProjectSortField = (typeof PROJECT_SORT_FIELDS)[number];
+
+const SORT_COLUMNS: Record<ProjectSortField, (o: SortOrder) => Prisma.ProjectOrderByWithRelationInput> = {
+  updated_at: (o) => ({ updated_at: o }),
+  created_at: (o) => ({ created_at: o }),
+  company_name: (o) => ({ company: { name: o } }),
+  code: (o) => ({ code: o }),
+};
+
 export interface ProjectListFilter {
   q?: string;
   status?: ProjectStatus;
@@ -29,6 +40,8 @@ export interface ProjectListFilter {
   company_id?: bigint;
   expiresBefore?: Date;
   createdBy?: bigint;
+  sort: ProjectSortField;
+  order: SortOrder;
   limit: number;
   offset: number;
 }
@@ -59,7 +72,13 @@ export class ProjectRepository extends BaseRepository {
         : {}),
     };
     return Promise.all([
-      this.db.project.findMany({ where, include: listInclude, orderBy: { updated_at: 'desc' }, take: f.limit, skip: f.offset }),
+      this.db.project.findMany({
+        where,
+        include: listInclude,
+        orderBy: orderByOf(SORT_COLUMNS, f.sort, f.order),
+        take: f.limit,
+        skip: f.offset,
+      }),
       this.db.project.count({ where }),
     ]);
   }

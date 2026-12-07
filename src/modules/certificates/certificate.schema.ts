@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { paginationQuery } from '@/common/utils/pagination';
 import { zId } from '@/common/validation/id-schema';
+import { sortQuery } from '@/common/utils/sorting';
+
+export const CERTIFICATE_SORT_FIELDS = ['created_at', 'signed_at', 'amount', 'code', 'company_name'] as const;
 
 export const CERTIFICATE_STATUSES = ['DRAFT', 'PENDING_SIGN', 'ISSUED', 'REVOKED'] as const;
 
@@ -8,6 +11,7 @@ export const listCertificatesQuery = paginationQuery.extend({
   status: z.enum(CERTIFICATE_STATUSES).optional(),
   /** Certificate code or company name. */
   q: z.string().trim().min(1).max(120).optional(),
+  ...sortQuery(CERTIFICATE_SORT_FIELDS, 'created_at'),
 });
 
 export const certificateIdParam = z.object({ id: zId() });

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { zId, zIdOptional } from '@/common/validation/id-schema';
 import { paginationQuery } from '@/common/utils/pagination';
+import { sortQuery } from '@/common/utils/sorting';
 import { companyFieldsSchema } from '@/modules/companies/company.schema';
 
 export const SECTORS = ['ENERGY', 'MINING', 'FACTORY', 'AGRICULTURE', 'OTHER'] as const;
@@ -20,6 +21,8 @@ export const DOCUMENT_TYPES = [
   'OTHER', // ອື່ນໆ (title required)
 ] as const;
 
+export const PROJECT_SORT_FIELDS = ['updated_at', 'created_at', 'company_name', 'code'] as const;
+
 const optText = (max: number) => z.string().trim().max(max).nullable().optional();
 const date = z.iso.date().nullable().optional();
 const queryBool = z.union([z.literal('true'), z.literal('false')]).transform((v) => v === 'true');
@@ -33,6 +36,7 @@ export const listProjectsQuery = paginationQuery.extend({
   /** Only projects whose business license expires within N days (BU-12 highlight). */
   expiring_within_days: z.coerce.number().int().min(1).max(3650).optional(),
   mine: queryBool.optional(),
+  ...sortQuery(PROJECT_SORT_FIELDS, 'updated_at'),
 });
 
 export const projectIdParam = z.object({ id: zId() });
