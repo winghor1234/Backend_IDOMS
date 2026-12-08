@@ -1,4 +1,10 @@
-import { isEditable, missingRequired, sectionsOf, type SectionInput } from '@/modules/projects/project.rules';
+import {
+  alignPayMethod,
+  isEditable,
+  missingRequired,
+  sectionsOf,
+  type SectionInput,
+} from '@/modules/projects/project.rules';
 
 const complete: SectionInput = {
   company: { name: 'ບໍລິສັດ ແສງດາວ ຈຳກັດ', tin: '0100-123456' },
@@ -38,6 +44,26 @@ describe('registration sections (prototype RSEC rules)', () => {
 
   it('counts attached documents', () => {
     expect(sectionsOf({ ...complete, documentCount: 2 }).documents).toBe(true);
+  });
+});
+
+describe('payment method (section 5 → section 7)', () => {
+  it('a bank transfer is always paid online, whatever section 7 says', () => {
+    expect(alignPayMethod({ pay_channel: 'BANK_TRANSFER', pay_method: 'CASH' }).pay_method).toBe('ONLINE');
+    expect(alignPayMethod({ pay_channel: 'BANK_TRANSFER' }).pay_method).toBe('ONLINE');
+  });
+
+  it('cash is always paid in cash, with no bank', () => {
+    expect(alignPayMethod({ pay_channel: 'CASH', pay_method: 'ONLINE', bank: 'BCEL' })).toEqual({
+      pay_channel: 'CASH',
+      pay_method: 'CASH',
+      bank: null,
+    });
+  });
+
+  it('TaxRIS leaves the method free', () => {
+    expect(alignPayMethod({ pay_channel: 'TAXRIS', pay_method: 'ONLINE' }).pay_method).toBe('ONLINE');
+    expect(alignPayMethod({ pay_channel: 'TAXRIS', pay_method: 'CASH' }).pay_method).toBe('CASH');
   });
 });
 

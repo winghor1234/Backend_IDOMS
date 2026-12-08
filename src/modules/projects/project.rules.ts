@@ -28,6 +28,13 @@ export interface ScheduleSettings {
   bank?: string | null;
 }
 
+/** Section 5 decides section 7: a bank transfer is paid online, cash in cash (no bank). */
+export function alignPayMethod(s: ScheduleSettings): ScheduleSettings {
+  if (s.pay_channel === 'BANK_TRANSFER') return { ...s, pay_method: 'ONLINE' };
+  if (s.pay_channel === 'CASH') return { ...s, pay_method: 'CASH', bank: null };
+  return s;
+}
+
 export type Sections = Record<SectionKey, boolean>;
 
 /** The prototype's `RSEC` completeness rules, on real data. */

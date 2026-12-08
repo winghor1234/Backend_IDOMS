@@ -15,6 +15,7 @@ import {
   projectRepository,
 } from '@/modules/projects/project.repository';
 import {
+  alignPayMethod,
   DELETABLE,
   isEditable,
   missingRequired,
@@ -293,7 +294,7 @@ export class ProjectService {
     if (!type) throw new BadRequestError('No obligation type is configured for this organization');
 
     const { frequency: _f, calc_method, amount, auto_generate, ...settings } = input;
-    const merged: ScheduleSettings = { ...settingsOf(current?.calc_params), ...settings };
+    const merged = alignPayMethod({ ...settingsOf(current?.calc_params), ...settings });
     const data = {
       frequency,
       obligation_type_id: type.id,
