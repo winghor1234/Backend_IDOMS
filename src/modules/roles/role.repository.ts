@@ -8,22 +8,9 @@ function memberCount(organizationId: bigint) {
 
 const withPermissions = { permissions: { include: { permission: true } } } satisfies Prisma.RoleInclude;
 
-/**
- * Role is SOFT-deleted — a trashed role is recoverable through the trash kernel.
- *
- * Every read that decides what a role may GRANT or whether it may be ASSIGNED filters
- * `deleted_at: null`; a trashed role must be inert, not merely hidden. Reads that resolve a
- * role NAME for history (`audit.repository.roleNames`, the `role: true` include on member
- * lists) deliberately stay unfiltered — an audit row's whole purpose is to say what was true
- * at the time.
- */
+
 export class RoleRepository extends BaseRepository {
-  /**
-   * Hot path behind the RBAC guard: resolve a role's permission codes.
-   *
-   * `findFirst` rather than `findUnique` so the soft-delete filter can be applied — this is
-   * the line that stops a trashed role from silently continuing to grant its permissions.
-   */
+
   findWithPermissions(roleId: bigint) {
     return this.db.role.findFirst({ where: { id: roleId, ...this.notDeleted }, include: withPermissions });
   }
@@ -57,14 +44,7 @@ export class RoleRepository extends BaseRepository {
     ]);
   }
 
-  /**
-   * Name lookup that INCLUDES trashed rows — the ONLY name lookup, deliberately.
-   *
-   * `@@unique([organization_id, name])` is not partial on `deleted_at`, so a trashed role still
-   * owns its name and a create would fail on a constraint naming a record the user cannot see.
-   * A live-only variant would let both write paths walk straight into that P2002, so the
-   * service decides what a hit means instead (`conflict_with_trashed` vs plain conflict).
-   */
+
   findAnyIncludingDeleted(organizationId: bigint, name: string) {
     return this.db.role.findFirst({ where: { organization_id: organizationId, name } });
   }
@@ -72,6 +52,15 @@ export class RoleRepository extends BaseRepository {
   countMembers(organizationId: bigint, roleId: bigint) {
     return this.db.organizationMember.count({
       where: { organization_id: organizationId, role_id: roleId, deleted_at: null },
+    });
+  }
+
+  /** Live members holding the role, by name — the role detail's member list. */
+  listMembers(organizationId: bigint, roleId: bigint) {
+    return this.db.organizationMember.findMany({
+      where: { organization_id: organizationId, role_id: roleId, deleted_at: null },
+      select: { user: { select: { id: true, name: true, email: true, avatar_url: true } } },
+      orderBy: { user: { name: 'asc' } },
     });
   }
 
@@ -123,12 +112,7 @@ export class RoleRepository extends BaseRepository {
     });
   }
 
-  /**
-   * Soft delete. `RolePermission` rows are left attached rather than removed: the role is
-   * deleted only when it has no members, so nothing can read them, and leaving them in place
-   * means a restore returns the role with its permission set intact and needs no compensating
-   * write. `onDelete: Cascade` still clears them if the row is later purged for real.
-   */
+
   softDelete(roleId: bigint, userId: bigint | null) {
     return this.db.role.update({ where: { id: roleId }, data: this.softDeletePatch(userId) });
   }

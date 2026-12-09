@@ -29,6 +29,8 @@ export const PAYABLE: readonly ObligationStatus[] = ['NOTIFIED', 'COLLECTING', '
 export const ESCALATABLE: readonly ObligationStatus[] = ['COLLECTING'];
 /** "ບັນທຶກຄຳຄັດຄ້ານ / ຂໍຜ່ອນຜັນ" — once the notice is out and money is still owed. */
 export const OBJECTABLE: readonly ObligationStatus[] = ['NOTIFIED', 'COLLECTING', 'ESCALATED'];
+/** "ຕິດຕາມ ແລະທວງ": notified and still unpaid — the tracking team's daily chase list. */
+export const TRACKED: readonly ObligationStatus[] = ['NOTIFIED', 'COLLECTING', 'ESCALATED'];
 /** Statuses still owing money — used for "overdue". */
 export const OPEN: readonly ObligationStatus[] = ['NOTIFIED', 'COLLECTING', 'ESCALATED', 'OBJECTION', 'VERIFYING'];
 

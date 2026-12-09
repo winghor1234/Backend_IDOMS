@@ -9,18 +9,7 @@ import {
   type ResolvedField,
 } from './mail-provider';
 
-/**
- * The config surface the platform console reads through nafri-backend.
- *
- * Same `/internal/*` posture as `preview.http.ts`: ClusterIP, no Ingress, unauthenticated.
- * Nothing here returns a credential — `smtp_password` reports a mask and its SOURCE, never
- * its value — and nothing here sends. The gate that matters lives on nafri-backend's
- * `/platform/notify/*` routes, where there is a staff identity to check.
- *
- * The response shape is a CONTRACT with `notify-config.service.ts`'s `EffectiveEmailConfig`.
- * Both now live in this repo, so a change to one is a compile error in the other rather than
- * a screen that silently renders nulls.
- */
+
 
 function json(res: http.ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json' });
@@ -55,14 +44,7 @@ export function describeEmailConfig(config: ResolvedEmailConfig) {
   };
 }
 
-/**
- * Open an SMTP connection and authenticate, without sending anything.
- *
- * `verify()` is EHLO + STARTTLS + AUTH — the same handshake the circuit-breaker probe uses.
- * It is the only check that separates "the host is wrong" from "the app password is wrong"
- * without putting a message in somebody's inbox, which is exactly the question a staffer has
- * after typing six fields.
- */
+
 async function verifySmtp(): Promise<{ ok: boolean; latency_ms: number; error: string | null }> {
   const startedAt = Date.now();
   const provider = await getWorkerMailProvider();

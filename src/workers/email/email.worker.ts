@@ -34,15 +34,7 @@ import * as dedupe from './dedupe'
 import { publishResult } from './results.publisher'
 import { concurrencyFor, limiterFor } from './queues'
 
-/**
- * The email consumer.
- *
- * Everything above the provider boundary — templates, i18n, the service — is unchanged
- * from when this project was a library. This file is the queue half: it opens an envelope,
- * decides whether the message has already gone out, calls the same `sendX` function the
- * synchronous caller used to call, and turns the outcome into a retry, a dead letter, or a
- * result on the return lane.
- */
+
 
 // ── error classification ─────────────────────────────────────────────────────────────
 
@@ -58,20 +50,6 @@ export interface Verdict {
     kind: FaultKind
     code: string
     message: string
-    /**
-     * Whether this failure says anything about the PROVIDER's health, and so whether it
-     * should count toward opening the circuit.
-     *
-     * The distinction the whole breaker rests on: a rejected recipient is a permanent
-     * failure that tells us nothing about SES, and letting one typo'd address stall the
-     * queue for every tenant would be strictly worse than having no breaker at all. A bad
-     * credential, by contrast, fails every message and IS something a probe can detect.
-     *
-     * Contract and seal errors are permanent but not provider-attributable either: a
-     * mismatched NOTIFY_PAYLOAD_KEY fails every message while `transporter.verify()` keeps
-     * succeeding, so counting them would open a circuit that immediately probes healthy and
-     * closes — a flapping breaker that hides the real problem instead of surfacing it.
-     */
     providerFault: boolean
 }
 
@@ -118,15 +96,6 @@ export function classify(error: unknown): Verdict {
 
 // ── dispatch ─────────────────────────────────────────────────────────────────────────
 
-/**
- * The locale the payload asked for, against what this project can actually render.
- *
- * Both sides now ship the same seven catalogues, so this normally returns exactly what the
- * producer resolved. It still WARNS on a miss rather than throwing: a wrong-language email is
- * recoverable, a dropped password reset is not — the same rule the backend's own resolver
- * states. The warning is what turns a silent drift between the two catalogue sets into
- * something visible before a customer finds it.
- */
 function resolveLocale(requested: NotifyLocale, messageId: string): MailLocale {
     const normalized = normalizeLocale(requested)
     if (normalized) return normalized
@@ -219,14 +188,7 @@ export interface WorkerDeps {
     breaker: CircuitBreaker
 }
 
-/**
- * Process one job.
- *
- * THE CONTRACT WITH BULLMQ, and it is the whole file in one line: **throwing means retry.**
- * Returning means done. So every permanent failure must return via `UnrecoverableError`
- * rather than a bare throw, and every genuinely transient one must throw — getting that
- * backwards either retries a message that can never succeed, or drops one that would have.
- */
+
 export async function processEmailJob(job: Job, deps: WorkerDeps): Promise<void> {
     const startedAt = Date.now()
     let envelope: NotificationEnvelope
@@ -344,15 +306,7 @@ export async function processEmailJob(job: Job, deps: WorkerDeps): Promise<void>
 
         logger.warn(fields, 'notify: transient failure, will retry')
 
-        // The FINAL report is still only sent once the retry budget is spent — otherwise every
-        // attempt would write a FAILED usage event for a message that ultimately succeeded, and
-        // the failure rate in the reports would be fiction.
-        //
-        // `final: false` is how an intermediate attempt gets recorded without being counted:
-        // the reader appends it to the attempt history and touches nothing else — not the
-        // outbox status, not metering. Without it "SMTP timed out four times, then worked"
-        // is indistinguishable from "sent first try", which is the whole question support
-        // asks when a customer says the email was late.
+
         const final = job.attemptsMade + 1 >= (job.opts.attempts ?? 1)
         await publishResult({
             ...base,

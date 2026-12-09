@@ -16,6 +16,7 @@ function step(step_no: number, role: ApprovalStep['role'], over: Partial<Approva
     actor_id: null,
     comment: null,
     decided_at: null,
+    due_at: null,
     ...over,
   };
 }

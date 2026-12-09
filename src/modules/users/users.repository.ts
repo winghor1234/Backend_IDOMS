@@ -4,6 +4,9 @@ import { BaseRepository } from '@/infra/prisma';
 // (see its own docblock); `usage` and `customers` reach into it the same way.
 import { buildNameIndex } from '@/common/excel/name-index';
 import type { ExistingMemberInfo } from '@/modules/users/users.import';
+import type { MEMBER_ATTENTION } from '@/modules/users/users.schema';
+
+type MemberAttention = (typeof MEMBER_ATTENTION)[number];
 
 /**
  * Internal rollback signal for `activateInvitedUser`'s CAS — thrown to abort the
@@ -90,10 +93,17 @@ const withDetails = {
  */
 export function buildMemberListWhere(
   organizationId: bigint,
-  opts: { q?: string; status?: string; role_id?: bigint },
+  opts: { q?: string; status?: string; role_id?: bigint; attention?: MemberAttention },
   notDeleted: { deleted_at: null },
+  now: Date = new Date(),
 ): Prisma.OrganizationMemberWhereInput {
   const and: Prisma.OrganizationMemberWhereInput[] = [];
+
+  if (opts.attention === 'mfa_off') {
+    and.push({ accepted_at: { not: null }, status: 'ACTIVE', user: { status: 'ACTIVE', mfa_enabled: false } });
+  } else if (opts.attention === 'invite_expired') {
+    and.push({ accepted_at: null, invitation_expires_at: { lt: now } });
+  }
 
   if (opts.q) {
     and.push({
@@ -167,6 +177,7 @@ export class UsersRepository extends BaseRepository {
       q?: string;
       status?: string;
       role_id?: bigint;
+      attention?: MemberAttention;
     },
   ) {
     const where = buildMemberListWhere(organizationId, opts, this.notDeleted);
@@ -185,7 +196,7 @@ export class UsersRepository extends BaseRepository {
   /** Count members matching a derived-status / role filter (powers /users/stats). */
   countMembers(
     organizationId: bigint,
-    opts: { status?: string; role_id?: bigint } = {},
+    opts: { status?: string; role_id?: bigint; attention?: MemberAttention } = {},
   ) {
     return this.db.organizationMember.count({
       where: buildMemberListWhere(organizationId, opts, this.notDeleted),
@@ -494,6 +505,7 @@ export class UsersRepository extends BaseRepository {
     staff_id: string | null;
     staff_title: string | null;
     staff_note: string | null;
+    unit?: string | null;
     barcode: string;
     invited_by_id: bigint;
     /** Null together with `invitation_expires_at` for a member created WITH a password. */
@@ -511,6 +523,7 @@ export class UsersRepository extends BaseRepository {
           staff_id: data.staff_id,
           staff_title: data.staff_title,
           staff_note: data.staff_note,
+          unit: data.unit ?? null,
           barcode: data.barcode,
           invited_by_id: data.invited_by_id,
           invitation_token_hash: data.invitation_token_hash,

@@ -10,15 +10,23 @@ export const MEMBER_STATUSES = ['ACTIVE', 'INACTIVE', 'SUSPENDED', 'PENDING'] as
 /** The statuses an admin can *set* on a member (PENDING is derived, never assigned). */
 export const SETTABLE_MEMBER_STATUSES = ['ACTIVE', 'INACTIVE', 'SUSPENDED'] as const;
 
+/** Work units (ໜ່ວຍງານ) a staff account belongs to — a label, permissions come from the role. */
+export const MEMBER_UNITS = ['TRACKING', 'INSPECTION', 'FINANCE', 'OFFICE'] as const;
+
+/** The list's "needs a look" filters: active without 2FA, invite link expired. */
+export const MEMBER_ATTENTION = ['mfa_off', 'invite_expired'] as const;
+
 export const listUsersQuery = paginationQuery.extend({
   // The SPA sends `search`; `q` is kept as a backward-compatible alias.
   search: z.string().trim().min(1).max(120).optional(),
   q: z.string().trim().min(1).max(120).optional(),
   status: z.enum(MEMBER_STATUSES).optional(),
   role_id: zIdOptional(),
+  attention: z.enum(MEMBER_ATTENTION).optional(),
 });
 
 export const userIdParam = z.object({ id: zId() });
+export const userSessionParam = z.object({ id: zId(), sessionId: zId() });
 
 /** How a new staff member gets in: a setup link they redeem, or a password the admin sets now. */
 export const INVITE_CREDENTIALS = ['invite', 'password'] as const;
@@ -40,6 +48,7 @@ export const inviteUserSchema = z
     staff_id: z.string().max(120).nullable().optional(),
     staff_title: z.string().max(120).nullable().optional(),
     staff_note: z.string().max(500).nullable().optional(),
+    unit: z.enum(MEMBER_UNITS).nullable().optional(),
     // Shape is checked by `users.barcode-guard.ts` (EAN-13/UPC-A check digit, control chars),
     // not here — same split as every other `*.schema.ts` that carries a barcode field.
     barcode: z.string().max(64).nullable().optional(),
@@ -108,6 +117,7 @@ export const memberProfileSchema = z.object({
   staff_title: z.string().max(120).nullable().optional(),
   staff_note: z.string().max(500).nullable().optional(),
   barcode: z.string().max(64).nullable().optional(),
+  unit: z.enum(MEMBER_UNITS).nullable().optional(),
 });
 
 /** POST /users/:id/badge/regenerate — expiry is optional; omitting it keeps the current mode. */

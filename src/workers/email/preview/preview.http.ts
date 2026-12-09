@@ -3,20 +3,7 @@ import { logger } from '@/config/logger'
 import { previewCatalogue } from './preview.catalogue'
 import { previewRequestSchema, renderPreview } from './preview.render'
 
-/**
- * The two routes that let something else show a preview of what this worker sends.
- *
- * ─────────────────────────────────────────────────────────────────────────────────────
- * `/internal/*` MEANS ClusterIP, NOT authenticated.
- *
- *   Same posture as `/metrics` beside it and as hankha-notify-console: no Ingress, reached
- *   from inside the cluster or by `kubectl port-forward`. Nothing here sends a message,
- *   writes a row, or returns a credential — the worst a caller gets is our own marketing
- *   HTML and a token that grants nothing — so the network boundary is proportionate. If
- *   this ever gets an Ingress, that means a shared secret checked here plus a
- *   NetworkPolicy, and neither before somebody actually asks for it.
- * ─────────────────────────────────────────────────────────────────────────────────────
- */
+
 
 /** A preview request is a few hundred bytes; larger is not something to spend memory on. */
 const MAX_BODY_BYTES = 64 * 1024

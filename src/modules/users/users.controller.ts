@@ -205,6 +205,16 @@ export const usersController = {
   },
 
   /** POST '/:id/reset-mfa' — clear a member's two-factor enrollment. */
+  async listSessions(req: Request, res: Response): Promise<void> {
+    res.json(await usersService.listSessions(req.authContext!.organization.id, idOf(req, 'id')));
+  },
+
+  async revokeSession(req: Request, res: Response): Promise<void> {
+    const orgId = req.authContext!.organization.id;
+    await usersService.revokeSession(orgId, idOf(req, 'id'), idOf(req, 'sessionId'), actorOf(req));
+    res.status(204).send();
+  },
+
   async resetMfa(req: Request, res: Response): Promise<void> {
     const orgId = req.authContext!.organization.id;
     res.json(await usersService.resetMfa(orgId, idOf(req, 'id'), actorOf(req)));

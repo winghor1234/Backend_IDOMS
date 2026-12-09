@@ -23,6 +23,7 @@ import { certificatesRoutes, publicCertificatesRoutes } from '@/modules/certific
 import { reportsRoutes } from '@/modules/reports/reports.routes';
 import { remindersRoutes } from '@/modules/reminders/reminders.routes';
 import { projectsRoutes } from '@/modules/projects/projects.routes';
+import { geoRoutes } from '@/modules/geo/geo.routes';
 
 
 export const API_CATEGORIES = [
@@ -230,6 +231,14 @@ export const API_RESOURCES: readonly ApiResource[] = [
     description: 'Public: verify a certificate by the token in its QR code.',
     auth: false,
     router: publicCertificatesRoutes,
+  },
+  {
+    path: '/geo',
+    category: 'organization',
+    label: 'Geography',
+    description: 'ພູມສາດ: provinces, districts and villages — pickers for everyone, edits for the administrator.',
+    auth: true,
+    router: geoRoutes,
   },
   {
     path: '/approvals',

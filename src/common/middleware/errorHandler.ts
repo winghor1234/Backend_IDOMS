@@ -98,6 +98,8 @@ const DETAIL_BEARING = new Set([
   'credentials_not_managed',
   'duplicate_tin',
   'incomplete_sections',
+  'geo_conflict',
+  'geo_in_use',
 ]);
 
 

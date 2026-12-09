@@ -4,6 +4,7 @@ import { AUDIT_ENTITY, recordAudit } from '@/common/audit';
 import { DuplicateTinError, NotFoundError } from '@/common/errors';
 import { paginate, type Paginated } from '@/common/utils/pagination';
 import { withTransaction } from '@/infra/prisma';
+import { geoService, type GeoService, placeOf, withoutPlace } from '@/modules/geo/geo.service';
 import {
   type CompanyDetailRow,
   type CompanyRepository,
@@ -47,9 +48,7 @@ function toView(c: CompanyRow): CompanyView {
     name: c.name,
     name_en: c.name_en,
     address: c.address,
-    province: c.province,
-    district: c.district,
-    village: c.village,
+    ...placeOf(c),
     phone: c.phone,
     email: c.email,
     note: c.note,
@@ -70,7 +69,10 @@ function toDetail(c: CompanyDetailRow): CompanyDetailView {
 
 /** ໜ່ວຍທຸລະກິດ — the legal company (unique TIN per org). Projects hang off it. */
 export class CompanyService {
-  constructor(private readonly repo: CompanyRepository = companyRepository) { }
+  constructor(
+    private readonly repo: CompanyRepository = companyRepository,
+    private readonly geo: GeoService = geoService,
+  ) {}
 
   async list(organizationId: bigint, query: ListCompaniesQuery): Promise<Paginated<CompanyView>> {
     const [rows, total] = await this.repo.list(organizationId, query);
@@ -107,7 +109,14 @@ export class CompanyService {
     if (clash) {
       throw new DuplicateTinError(undefined, { company_id: clash.id.toString(), deleted: clash.deleted_at !== null });
     }
-    const company = await repo.create({ organization_id: organizationId, ...input, created_by: userId, updated_by: userId });
+    const place = await this.geo.placePatch(organizationId, input);
+    const company = await repo.create({
+      organization_id: organizationId,
+      ...withoutPlace(input),
+      ...place,
+      created_by: userId,
+      updated_by: userId,
+    });
     recordAudit({
       action: AuditAction.CREATE,
       entityType: AUDIT_ENTITY.COMPANY,
@@ -132,7 +141,8 @@ export class CompanyService {
       const clash = await this.repo.findByTin(organizationId, input.tin);
       if (clash && clash.id !== id) throw new DuplicateTinError(undefined, { company_id: clash.id.toString(), deleted: clash.deleted_at !== null });
     }
-    await this.repo.update(id, { ...input, updated_by: userId });
+    const place = await this.geo.placePatch(organizationId, input, placeOf(existing));
+    await this.repo.update(id, { ...withoutPlace(input), ...place, updated_by: userId });
     recordAudit({
       action: AuditAction.UPDATE,
       entityType: AUDIT_ENTITY.COMPANY,

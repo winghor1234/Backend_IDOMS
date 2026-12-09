@@ -34,6 +34,8 @@ import type { AcceptedInvite, RequestMeta } from '@/modules/auth/auth.types';
 import { generateUniqueBarcode } from '@/common/barcode/barcode-generate';
 import { isUniqueViolation, resolveTrashedConflict } from '@/common/errors/trashed-conflict';
 import { roleService } from '@/modules/roles/role.service';
+import { meService } from '@/modules/me/me.service';
+import type { SessionListView } from '@/modules/me/me.types';
 import { identityRaceError, planAccountProvisioning } from '@/modules/users/account-provisioning';
 import {
   assertCanManageCredentials,
@@ -122,6 +124,8 @@ function toView(m: MemberWithDetails, canManageCredentials = false): MemberView 
     staff_id: m.staff_id,
     staff_title: m.staff_title,
     staff_note: m.staff_note,
+    unit: m.unit,
+    status_reason: m.status_reason,
     barcode: m.barcode,
     has_badge: m.badge_token != null,
   };
@@ -264,6 +268,7 @@ export class UsersService {
       q: params.search ?? params.q,
       status: params.status,
       role_id: params.role_id,
+      attention: params.attention,
     });
     // One cache for the whole page — see resolveAvatarUrl.
     const views = await this.present(items, actor, new Map<string, string>());
@@ -272,15 +277,17 @@ export class UsersService {
 
   /** Aggregate member counts for the Users page stat cards + tab badges. */
   async stats(organizationId: bigint): Promise<UserStatsView> {
-    const [total, active, inactive, suspended, pending, mfa_enabled] = await Promise.all([
+    const [total, active, inactive, suspended, pending, mfa_enabled, mfa_off, invite_expired] = await Promise.all([
       this.repo.countMembers(organizationId),
       this.repo.countMembers(organizationId, { status: 'ACTIVE' }),
       this.repo.countMembers(organizationId, { status: 'INACTIVE' }),
       this.repo.countMembers(organizationId, { status: 'SUSPENDED' }),
       this.repo.countMembers(organizationId, { status: 'PENDING' }),
       this.repo.countMfaEnabled(organizationId),
+      this.repo.countMembers(organizationId, { attention: 'mfa_off' }),
+      this.repo.countMembers(organizationId, { attention: 'invite_expired' }),
     ]);
-    return { total, active, inactive, suspended, pending, mfa_enabled };
+    return { total, active, inactive, suspended, pending, mfa_enabled, mfa_off, invite_expired };
   }
 
   async get(organizationId: bigint, userId: bigint, actor?: CredentialsActor): Promise<MemberView> {
@@ -294,7 +301,7 @@ export class UsersService {
     return checkUsernameAvailability(this.repo, raw, orgSlug);
   }
 
-  /** The role must belong to the caller's org. */
+  /** The role must belong to the caller's org and be active (an inactive role is unassignable). */
   private async validateAssignment(organizationId: bigint, roleId: bigint | undefined): Promise<void> {
     if (roleId) {
       const role = await this.repo.findRoleForOrg(organizationId, roleId);
@@ -302,6 +309,7 @@ export class UsersService {
         throw new ValidationError('role_id does not belong to this organization', {
           role_id: roleId,
         });
+      if (!role.is_active) throw new ValidationError('This role is inactive', { role_id: roleId });
     }
   }
 
@@ -422,6 +430,7 @@ export class UsersService {
           staff_id: input.staff_id ?? null,
           staff_title: input.staff_title ?? null,
           staff_note: input.staff_note ?? null,
+          unit: input.unit ?? null,
           barcode,
           invited_by_id: invitedById,
           invitation_token_hash: invite?.hash ?? null,
@@ -593,6 +602,7 @@ export class UsersService {
       staff_title: input.staff_title ?? null,
       staff_note: input.staff_note ?? null,
     };
+    if (input.unit !== undefined) scalars.unit = input.unit;
     // Shape/permission already cleared by `requireBarcodeWrite` on the route; here it is only
     // ever a pass-through of an already-validated value, same split as every other module.
     if (input.barcode !== undefined) scalars.barcode = (input.barcode ?? '').trim() || null;
@@ -671,6 +681,39 @@ export class UsersService {
       throw new ForbiddenError('The organization owner cannot be deactivated or suspended');
     const updated = await this.repo.setMemberStatus(member.id, input.status, input.reason ?? null);
     return this.presentOne(updated, actor);
+  }
+
+  /** GET /users/:id/sessions — the devices a member is signed in on (security tab). */
+  async listSessions(organizationId: bigint, userId: bigint): Promise<SessionListView> {
+    const member = await this.repo.findMemberByUserId(organizationId, userId);
+    if (!member) throw new NotFoundError('User not found');
+    return meService.listSessions(userId, null);
+  }
+
+  /**
+   * DELETE /users/:id/sessions/:sessionId — sign a member out of one device. Same managed-account
+   * rule as the other credential actions; your own sessions are managed in My Account.
+   */
+  async revokeSession(
+    organizationId: bigint,
+    userId: bigint,
+    sessionId: bigint,
+    actor: CredentialsActor,
+  ): Promise<void> {
+    const member = await this.repo.findMemberByUserId(organizationId, userId);
+    if (!member) throw new NotFoundError('User not found');
+    if (member.user_id === actor.userId)
+      throw new ForbiddenError('Manage your own sessions in My Account');
+    await this.assertManaged(member, actor);
+    await meService.revokeSessionOf(userId, sessionId);
+    recordAudit({
+      action: AuditAction.UPDATE,
+      severity: AuditSeverity.NOTICE,
+      entityType: AUDIT_ENTITY.USER,
+      entityId: userId,
+      entityLabel: userLabel(member.user),
+      after: { action: 'session_revoked_by_admin', session_id: sessionId },
+    });
   }
 
   /**

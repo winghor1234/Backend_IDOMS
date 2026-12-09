@@ -45,3 +45,35 @@ describe('RoleService · permissions the catalog no longer defines', () => {
     expect(view.member_count).toBe(2);
   });
 });
+
+describe('RoleService · deactivated roles', () => {
+  const role = (is_active: boolean) => ({ id: 7n, name: 'Custom', is_active, permissions: [{ permission: { code: LIVE } }] });
+
+  it('grants nothing while inactive — the members lose access at once', async () => {
+    const svc = serviceWith({ findWithPermissions: jest.fn(async () => role(false)) });
+
+    expect(await svc.getPermissionCodes(7n)).toEqual([]);
+    expect(await svc.getEffectiveRole(7n)).toEqual({ role: { id: 7n, name: 'Custom' }, codes: [] });
+  });
+
+  it('grants its codes again once re-activated', async () => {
+    const svc = serviceWith({ findWithPermissions: jest.fn(async () => role(true)) });
+
+    expect(await svc.getPermissionCodes(7n)).toEqual([LIVE]);
+  });
+});
+
+describe('RoleService · members', () => {
+  it('lists who holds the role', async () => {
+    const user = { id: 3n, name: 'ສົມໃຈ', email: 's@demo.test', avatar_url: null };
+    const svc = serviceWith({ findVisible: jest.fn(async () => ({})), listMembers: jest.fn(async () => [{ user }]) });
+
+    expect(await svc.listMembers(1n, 7n)).toEqual([{ user_id: 3n, name: 'ສົມໃຈ', email: 's@demo.test', avatar_url: null }]);
+  });
+
+  it('refuses a role the organization cannot see', async () => {
+    const svc = serviceWith({ findVisible: jest.fn(async () => null) });
+
+    await expect(svc.listMembers(1n, 99n)).rejects.toThrow('Role not found');
+  });
+});

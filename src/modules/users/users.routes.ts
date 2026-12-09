@@ -22,6 +22,7 @@ import {
   updateUserSchema,
   userIdParam,
   userImportBody,
+  userSessionParam,
   userImportPreviewBody,
   usernameAvailableQuery,
 } from '@/modules/users/users.schema';
@@ -213,6 +214,22 @@ usersRoutes.post(
   requirePermission('platform.users.manage'),
   validate({ params: userIdParam, body: setUserStatusSchema }),
   asyncHandler(usersController.setStatus),
+);
+
+usersRoutes.get(
+  '/:id/sessions',
+  authGuard,
+  requirePermission('platform.sessions.read_all'),
+  validate({ params: userIdParam }),
+  asyncHandler(usersController.listSessions),
+);
+
+usersRoutes.delete(
+  '/:id/sessions/:sessionId',
+  authGuard,
+  requirePermission('platform.sessions.revoke_others'),
+  validate({ params: userSessionParam }),
+  asyncHandler(usersController.revokeSession),
 );
 
 usersRoutes.post(

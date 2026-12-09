@@ -1,4 +1,3 @@
-
 generator client {
   provider        = "prisma-client"
   output          = "../src/generated/prisma"
@@ -19,13 +18,11 @@ enum UserStatus {
   SUSPENDED
 }
 
-
 enum OrganizationStatus {
   ACTIVE
   SUSPENDED
   ARCHIVED // scheduled for purge — see Organization.deletion_scheduled_at
 }
-
 
 enum MemberStatus {
   ACTIVE
@@ -349,9 +346,6 @@ model OrganizationMember {
   staff_title           String?
   staff_note            String?
   barcode               String?
-  // Staff badge (scan credential). Never wired to any unauthenticated resolver: tenancy must
-  // not be DERIVED from a token a bearer could present, so this column is only ever read
-  // behind authGuard.
   badge_token           String?   @unique
   badge_expiry_mode     String    @default("NONE") // NONE | EXPIRE_AT
   badge_expires_at      DateTime?
@@ -361,6 +355,8 @@ model OrganizationMember {
   // OrganizationService.loadContext. See the MemberStatus doc for why PENDING isn't here.
   status        MemberStatus @default(ACTIVE)
   status_reason String?
+  /// Work unit (ໜ່ວຍງານ): TRACKING | INSPECTION | FINANCE | OFFICE — a label on the account, not a permission.
+  unit          String?      @db.VarChar(20)
 
   created_at DateTime  @default(now())
   updated_at DateTime  @default(now()) @updatedAt
@@ -657,7 +653,6 @@ model ApiKey {
 }
 
 // ─── Usage metering (storage / email / API) ──────────────────────────────────
-
 
 model NotificationOutbox {
   id              BigInt  @id @default(autoincrement())
@@ -1064,6 +1059,10 @@ model Company {
   province        String? @db.VarChar(80)
   district        String? @db.VarChar(80)
   village         String? @db.VarChar(80)
+  /// ພູມສາດ links (source of truth); the text columns above are their display labels.
+  province_id     BigInt?
+  district_id     BigInt?
+  village_id      BigInt?
   phone           String? @db.VarChar(32)
   email           String?
   note            String?
@@ -1075,12 +1074,18 @@ model Company {
   deleted_at DateTime?
   deleted_by BigInt?
 
-  contacts CompanyContact[]
-  projects Project[]
-  payments Payment[]
+  contacts      CompanyContact[]
+  projects      Project[]
+  payments      Payment[]
+  province_area GeoArea?         @relation("CompanyProvince", fields: [province_id], references: [id], onDelete: Restrict)
+  district_area GeoArea?         @relation("CompanyDistrict", fields: [district_id], references: [id], onDelete: Restrict)
+  village_area  GeoArea?         @relation("CompanyVillage", fields: [village_id], references: [id], onDelete: Restrict)
 
   @@unique([organization_id, tin])
   @@index([organization_id, deleted_at])
+  @@index([province_id])
+  @@index([district_id])
+  @@index([village_id])
   @@index([name(ops: raw("gin_trgm_ops")), tin(ops: raw("gin_trgm_ops"))], type: Gin)
   @@map("company")
 }
@@ -1121,6 +1126,10 @@ model Project {
   province           String?       @db.VarChar(80)
   district           String?       @db.VarChar(80)
   village            String?       @db.VarChar(80)
+  /// ພູມສາດ links (source of truth); the text columns above are their display labels.
+  province_id        BigInt?
+  district_id        BigInt?
+  village_id         BigInt?
   address            String? // ທີ່ຢູ່ລະອຽດ (registration section 2)
   latitude           Decimal?      @db.Decimal(9, 6)
   longitude          Decimal?      @db.Decimal(9, 6)
@@ -1141,16 +1150,22 @@ model Project {
   deleted_at  DateTime?
   deleted_by  BigInt?
 
-  company      Company              @relation(fields: [company_id], references: [id], onDelete: Restrict)
-  licenses     ProjectLicense[]
-  documents    ProjectDocument[]
-  schedules    ObligationSchedule[]
-  obligations  Obligation[]
-  certificates Certificate[]
+  company       Company              @relation(fields: [company_id], references: [id], onDelete: Restrict)
+  licenses      ProjectLicense[]
+  documents     ProjectDocument[]
+  schedules     ObligationSchedule[]
+  obligations   Obligation[]
+  certificates  Certificate[]
+  province_area GeoArea?             @relation("ProjectProvince", fields: [province_id], references: [id], onDelete: Restrict)
+  district_area GeoArea?             @relation("ProjectDistrict", fields: [district_id], references: [id], onDelete: Restrict)
+  village_area  GeoArea?             @relation("ProjectVillage", fields: [village_id], references: [id], onDelete: Restrict)
 
   @@unique([organization_id, code])
   @@index([organization_id, status])
   @@index([organization_id, sector])
+  @@index([province_id])
+  @@index([district_id])
+  @@index([village_id])
   @@index([company_id])
   @@index([organization_id, deleted_at])
   @@index([name(ops: raw("gin_trgm_ops")), code(ops: raw("gin_trgm_ops"))], type: Gin)
@@ -1308,6 +1323,7 @@ model Obligation {
   objections      Objection[]
   allocations     PaymentAllocation[]
   certificates    Certificate[]
+  documents       ObligationDocument[]
 
   @@unique([organization_id, code])
   /// One cycle per schedule per period — makes the generate job safe to re-run.
@@ -1346,10 +1362,13 @@ model ObligationReminder {
   status          DeliveryStatus  @default(QUEUED)
   outbox_id       BigInt? // → NotificationOutbox (Boilerplate)
   error           String?
+  attempts        Int             @default(0) // send tries, shown in the failed queue
+  template_id     BigInt? // → MessageTemplate used for the text
   sent_at         DateTime?
   created_at      DateTime        @default(now())
 
-  obligation Obligation @relation(fields: [obligation_id], references: [id], onDelete: Cascade)
+  obligation Obligation       @relation(fields: [obligation_id], references: [id], onDelete: Cascade)
+  template   MessageTemplate? @relation(fields: [template_id], references: [id], onDelete: SetNull)
 
   @@unique([obligation_id, offset_days, channel, recipient])
   @@index([organization_id, status])
@@ -1462,6 +1481,8 @@ model Payment {
   @@unique([organization_id, receipt_no])
   @@index([organization_id, status])
   @@index([company_id, paid_date])
+  /// Duplicate bank-reference warning when recording a payment.
+  @@index([organization_id, bank_id, bank_reference])
   @@map("payment")
 }
 
@@ -1538,7 +1559,8 @@ model ApprovalRequest {
   submitted_at    DateTime      @default(now())
   completed_at    DateTime?
 
-  steps ApprovalStep[]
+  steps    ApprovalStep[]
+  comments ApprovalComment[]
 
   @@index([organization_id, status, type])
   @@index([entity_type, entity_id])
@@ -1555,6 +1577,8 @@ model ApprovalStep {
   actor_id   BigInt?
   comment    String?
   decided_at DateTime?
+  /// SLA deadline = step start + rule.sla_days; null = no deadline.
+  due_at     DateTime?
 
   request ApprovalRequest @relation(fields: [request_id], references: [id], onDelete: Cascade)
 
@@ -1571,6 +1595,7 @@ model ApprovalRule {
   step_no         Int
   role            StepRole
   department      Department
+  sla_days        Int? // days allowed to decide this step; null = no SLA
 
   @@unique([organization_id, type, step_no])
   @@map("approval_rule")
@@ -1590,4 +1615,200 @@ model DocumentSequence {
 
   @@unique([organization_id, doc_type, period_key])
   @@map("document_sequence")
+}
+
+// ── UX/UI redesign additions (SYSTEM-ANALYSIS-UXUI.md §5.2) ─────────────────
+
+enum MessageChannel {
+  SMS
+  EMAIL
+}
+
+/// What a reminder rule is counted from.
+enum ReminderEvent {
+  PAYMENT_DUE // obligation due_date
+  LICENSE_EXPIRY // ProjectLicense.expiry_date
+}
+
+enum ImportType {
+  COMPANY // ຂໍ້ມູນທຸລະກິດ
+  PAYMENT // ຂໍ້ມູນການຊຳລະພັນທະ
+  REPORT_ROUND // ຂໍ້ມູນຮອບລາຍງານ
+}
+
+enum ImportStatus {
+  UPLOADED
+  MAPPED
+  VALIDATED
+  IMPORTED
+  CANCELLED
+}
+
+enum ImportRowAction {
+  CREATE
+  UPDATE
+  SKIP
+}
+
+enum GeoLevel {
+  PROVINCE
+  DISTRICT
+  VILLAGE
+}
+
+/// ເອກະສານຂອງພັນທະ — files attached to one obligation (notice, letters, proof).
+model ObligationDocument {
+  id              BigInt  @id @default(autoincrement())
+  organization_id BigInt
+  obligation_id   BigInt
+  kind            String  @db.VarChar(40) // code-list key, e.g. "NOTICE", "LETTER"
+  title           String?
+  file_id         BigInt // → File (Boilerplate)
+
+  created_by BigInt?
+  created_at DateTime  @default(now())
+  deleted_at DateTime?
+
+  obligation Obligation @relation(fields: [obligation_id], references: [id], onDelete: Cascade)
+
+  @@index([obligation_id, kind])
+  @@map("obligation_document")
+}
+
+/// ຄຳເຫັນພາຍໃນ on an approval request (staff only).
+model ApprovalComment {
+  id              BigInt   @id @default(autoincrement())
+  organization_id BigInt
+  request_id      BigInt
+  author_id       BigInt?
+  body            String
+  created_at      DateTime @default(now())
+
+  request ApprovalRequest @relation(fields: [request_id], references: [id], onDelete: Cascade)
+
+  @@index([request_id, created_at])
+  @@map("approval_comment")
+}
+
+/// ແມ່ແບບຂໍ້ຄວາມ — reusable SMS / Email text with {variables}.
+model MessageTemplate {
+  id              BigInt         @id @default(autoincrement())
+  organization_id BigInt
+  code            String         @db.VarChar(40)
+  name            String
+  channel         MessageChannel
+  subject         String? // Email only
+  body            String
+  is_active       Boolean        @default(true)
+
+  created_by BigInt?
+  updated_by BigInt?
+  created_at DateTime  @default(now())
+  updated_at DateTime  @default(now()) @updatedAt
+  deleted_at DateTime?
+
+  rules     ReminderRule[]
+  reminders ObligationReminder[]
+
+  @@unique([organization_id, code, channel])
+  @@map("message_template")
+}
+
+/// ກຳນົດການເຕືອນ — one reminder point; replaces the hard-coded offsets.
+model ReminderRule {
+  id              BigInt           @id @default(autoincrement())
+  organization_id BigInt
+  event           ReminderEvent
+  offset_days     Int // same sign as ObligationReminder: + before, - after
+  channels        MessageChannel[]
+  template_id     BigInt?
+  is_active       Boolean          @default(true)
+
+  created_by BigInt?
+  updated_by BigInt?
+  created_at DateTime @default(now())
+  updated_at DateTime @default(now()) @updatedAt
+
+  template MessageTemplate? @relation(fields: [template_id], references: [id], onDelete: SetNull)
+
+  @@unique([organization_id, event, offset_days])
+  @@map("reminder_rule")
+}
+
+/// ງານນຳເຂົ້າ Excel — nothing is written to business tables until IMPORTED.
+model ImportJob {
+  id              BigInt       @id @default(autoincrement())
+  organization_id BigInt
+  code            String       @db.VarChar(32) // IMP-YYMM-NNN
+  type            ImportType
+  file_id         BigInt // → File (Boilerplate)
+  header_row      Boolean      @default(true)
+  mapping         Json? // { systemField: "A" | null }
+  status          ImportStatus @default(UPLOADED)
+  total_rows      Int          @default(0)
+  valid_rows      Int          @default(0)
+  invalid_rows    Int          @default(0)
+  duplicate_rows  Int          @default(0)
+  imported_rows   Int          @default(0)
+  imported_at     DateTime?
+
+  created_by BigInt?
+  created_at DateTime @default(now())
+  updated_at DateTime @default(now()) @updatedAt
+
+  rows ImportRow[]
+
+  @@unique([organization_id, code])
+  @@index([organization_id, created_at])
+  @@map("import_job")
+}
+
+/// One spreadsheet row, fixed in place before commit.
+model ImportRow {
+  id           BigInt          @id @default(autoincrement())
+  job_id       BigInt
+  row_no       Int
+  data         Json // mapped values
+  errors       Json? // [{ field, reason }]
+  duplicate_of BigInt? // id of the existing record it matches
+  action       ImportRowAction @default(CREATE)
+  created_id   BigInt? // record created / updated on commit
+
+  job ImportJob @relation(fields: [job_id], references: [id], onDelete: Cascade)
+
+  @@unique([job_id, row_no])
+  @@map("import_row")
+}
+
+/// ແຂວງ / ເມືອງ / ບ້ານ — the shared place list for pickers, reports and imports.
+model GeoArea {
+  id              BigInt   @id @default(autoincrement())
+  organization_id BigInt
+  level           GeoLevel
+  parent_id       BigInt?
+  code            String   @db.VarChar(20)
+  name_lo         String
+  name_en         String?
+  is_active       Boolean  @default(true)
+
+  created_by BigInt?
+  updated_by BigInt?
+  created_at DateTime @default(now())
+  updated_at DateTime @default(now()) @updatedAt
+
+  parent   GeoArea?  @relation("GeoAreaTree", fields: [parent_id], references: [id], onDelete: Restrict)
+  children GeoArea[] @relation("GeoAreaTree")
+
+  projects_in_province  Project[] @relation("ProjectProvince")
+  projects_in_district  Project[] @relation("ProjectDistrict")
+  projects_in_village   Project[] @relation("ProjectVillage")
+  companies_in_province Company[] @relation("CompanyProvince")
+  companies_in_district Company[] @relation("CompanyDistrict")
+  companies_in_village  Company[] @relation("CompanyVillage")
+
+  @@unique([organization_id, code])
+  /// "ມີຊື່ນີ້ຢູ່ແລ້ວພາຍໃຕ້ພື້ນທີ່ດຽວກັນ"
+  @@unique([organization_id, parent_id, name_lo])
+  @@index([organization_id, level, is_active])
+  @@map("geo_area")
 }

@@ -3,23 +3,6 @@ import { MAIL_LOCALES, defaultLocale, type MailLocale } from '@/infra/mail/i18n'
 import { getWorkerMailProvider } from '../mail-provider'
 import { resolveEmailConfig } from '../mail-provider'
 
-/**
- * The preview catalogue: which templates can be previewed, what each one accepts, and what
- * a missing variable falls back to.
- *
- * This travelled here from nafri-backend's `email-tests.service.ts` together with the
- * templates themselves, and it had to. A field list that lives in one service while the
- * markup it describes lives in another is a duplicate, and the duplicate is what drifts —
- * the backend hit exactly that when its form defaults and its render defaults were two
- * sets of literals, and an invite previewed with a 72-hour expiry while the form beside it
- * said 168.
- *
- * Two facts below belong to the PRODUCER, not to this worker: how long a real invitation
- * and a real reset grant actually live. This process mints no tokens and reads no database,
- * so it cannot know them. The values are production's, and nafri-backend overlays its own
- * when it proxies this catalogue — a standalone caller (notify-console) gets these, which
- * is why they are kept true rather than rounded to something tidy.
- */
 
 export const PREVIEWABLE_TEMPLATE_IDS = [
     'invite',

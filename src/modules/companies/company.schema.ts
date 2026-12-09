@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { zId } from '@/common/validation/id-schema';
 import { paginationQuery } from '@/common/utils/pagination';
+import { placeFields } from '@/modules/geo/geo.schema';
 
 const optText = (max: number) => z.string().trim().max(max).optional();
 const nullText = (max: number) => z.string().trim().max(max).nullable().optional();
@@ -34,9 +35,7 @@ export const companyFieldsSchema = z.object({
   name_en: optText(200),
   enterprise_no: optText(64),
   address: optText(300),
-  province: optText(80),
-  district: optText(80),
-  village: optText(80),
+  ...placeFields,
   phone: optText(32),
   email: z.email().optional(),
   note: optText(1000),
@@ -49,9 +48,7 @@ export const updateCompanySchema = z
     name_en: nullText(200),
     enterprise_no: nullText(64),
     address: nullText(300),
-    province: nullText(80),
-    district: nullText(80),
-    village: nullText(80),
+    ...placeFields,
     phone: nullText(32),
     email: z.email().nullable().optional(),
     note: nullText(1000),

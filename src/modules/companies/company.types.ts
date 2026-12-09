@@ -25,6 +25,9 @@ export interface CompanyView {
   name: string;
   name_en: string | null;
   address: string | null;
+  province_id: bigint | null;
+  district_id: bigint | null;
+  village_id: bigint | null;
   province: string | null;
   district: string | null;
   village: string | null;

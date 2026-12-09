@@ -3,6 +3,7 @@ import { zId, zIdOptional } from '@/common/validation/id-schema';
 import { paginationQuery } from '@/common/utils/pagination';
 import { sortQuery } from '@/common/utils/sorting';
 import { companyFieldsSchema } from '@/modules/companies/company.schema';
+import { placeFields } from '@/modules/geo/geo.schema';
 
 export const SECTORS = ['ENERGY', 'MINING', 'FACTORY', 'AGRICULTURE', 'OTHER'] as const;
 export const PROJECT_STATUSES = ['DRAFT', 'PENDING_REVIEW', 'RETURNED', 'ACTIVE', 'SUSPENDED', 'CLOSED'] as const;
@@ -48,9 +49,7 @@ const projectFields = {
   sector: z.enum(SECTORS),
   capacity_value: z.coerce.number().nonnegative().max(1e12).nullable().optional(),
   capacity_unit: z.enum(CAPACITY_UNITS).nullable().optional(),
-  province: optText(80),
-  district: optText(80),
-  village: optText(80),
+  ...placeFields,
   address: optText(300),
   latitude: z.coerce.number().min(-90).max(90).nullable().optional(),
   longitude: z.coerce.number().min(-180).max(180).nullable().optional(),
@@ -82,9 +81,7 @@ export const updateProjectSchema = z
     sector: projectFields.sector.optional(),
     capacity_value: projectFields.capacity_value,
     capacity_unit: projectFields.capacity_unit,
-    province: projectFields.province,
-    district: projectFields.district,
-    village: projectFields.village,
+    ...placeFields,
     address: projectFields.address,
     latitude: projectFields.latitude,
     longitude: projectFields.longitude,

@@ -11,7 +11,7 @@ export const REQUIRED_SECTIONS: readonly SectionKey[] = ['basic', 'location', 'c
 
 export interface SectionInput {
   company: { name: string; tin: string };
-  project: { sector: string | null; province: string | null; district: string | null };
+  project: { sector: string | null; province_id: bigint | null; district_id: bigint | null };
   contact: { full_name: string; phone: string | null } | null;
   licenses: Array<{ type: string; issued_date: Date | null; expiry_date: Date | null }>;
   documentCount: number;
@@ -41,7 +41,7 @@ export type Sections = Record<SectionKey, boolean>;
 export function sectionsOf(i: SectionInput): Sections {
   return {
     basic: Boolean(i.company.name && i.company.tin && i.project.sector),
-    location: Boolean(i.project.province && i.project.district),
+    location: Boolean(i.project.province_id && i.project.district_id),
     contact: Boolean(i.contact?.full_name && i.contact.phone),
     legal: i.licenses.some((l) => l.type === 'BUSINESS_LICENSE' && l.issued_date && l.expiry_date),
     obligation: Boolean(i.schedule?.settings.notify_channels?.length),

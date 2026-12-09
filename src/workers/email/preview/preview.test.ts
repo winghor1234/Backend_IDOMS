@@ -14,8 +14,6 @@ function renderAllDefaults(locale: (typeof MAIL_LOCALES)[number]) {
 
 describe('renderPreview', () => {
     it('renders every template in all seven locales with no empty part', () => {
-        // Jest has no per-assertion message, so failures are collected and asserted as a
-        // list: one red test then names every empty part at once instead of the first.
         const empty: string[] = []
         for (const locale of MAIL_LOCALES) {
             for (const { id, out } of renderAllDefaults(locale)) {
@@ -28,9 +26,6 @@ describe('renderPreview', () => {
     })
 
     it('mints its own throwaway link for every template that carries one', () => {
-        // The caller cannot supply a URL, so the token in the rendered markup must be one
-        // this process made. `EMAILTEST-` is what makes it identifiable in a log or a
-        // support screenshot as ours rather than a leaked live grant.
         for (const id of ['invite', 'password-reset', 'email-change-verify'] as const) {
             const out = renderPreview(id, 'en', {})
             expect({ id, minted: out.html.includes('EMAILTEST-') }).toEqual({ id, minted: true })
@@ -45,20 +40,12 @@ describe('renderPreview', () => {
     })
 
     it('carries no link at all in the takeover notice', () => {
-        // A button in a mail warning about account takeover is the shape of a phishing
-        // lure. This is a property of the template, asserted here because preview is where
-        // a reviewer looks at it.
         const out = renderPreview('email-changed-notice', 'en', {})
         expect(out.html).not.toContain('EMAILTEST-')
         expect(out.text).not.toContain('http')
     })
 
     it('formats the expiry in the requested language, not always in Lao', () => {
-        // Regression. `formatExpiry` hardcoded `Intl.DateTimeFormat('lo')`, so the one
-        // machine-generated string in every template — the expiry date — came out as
-        // "13 ກັນຍາ 2026" inside an otherwise fully English (or Thai, or Korean) email.
-        // Asserting on the script rather than on a formatted date keeps this from being a
-        // snapshot that has to be rewritten every time the clock moves.
         const lao = /[\u0E80-\u0EFF]/
         for (const id of ['invite', 'password-reset'] as const) {
             // The font stack names 'Noto Sans Lao' in Latin letters; only a formatted date
@@ -146,9 +133,6 @@ describe('previewRequestSchema', () => {
 
 describe('previewCatalogue', () => {
     it('advertises the same defaults the renderer falls back to', () => {
-        // The drift this exists to catch is real and already happened once in the backend:
-        // form defaults and render defaults were two sets of literals, and an invite
-        // previewed with a 72-hour expiry while the form beside it said 168.
         const fieldDefault = (templateId: string, field: string) =>
             PREVIEW_TEMPLATES.find((t) => t.id === templateId)?.fields.find(
                 (f) => f.name === field

@@ -8,6 +8,7 @@ import { isoDate, parseDate, todayUtc } from '@/common/utils/date-only';
 import { paginate, type Paginated } from '@/common/utils/pagination';
 import { withTransaction } from '@/infra/prisma';
 import { companyService, type CompanyService } from '@/modules/companies/company.service';
+import { geoService, type GeoService, placeOf, withoutPlace } from '@/modules/geo/geo.service';
 import {
   type ProjectDetailRow,
   type ProjectListRow,
@@ -94,7 +95,7 @@ function resumeFrom(
 }
 
 /** Converts the date strings of a section 1/2 patch into Date columns. */
-function projectData(input: UpdateProjectInput) {
+function projectData(input: Omit<UpdateProjectInput, 'province_id' | 'district_id' | 'village_id' | 'village'>) {
   const { start_date, end_date, ...rest } = input;
   return {
     ...rest,
@@ -111,6 +112,7 @@ export class ProjectService {
   constructor(
     private readonly repo: ProjectRepository = projectRepository,
     private readonly companies: CompanyService = companyService,
+    private readonly geo: GeoService = geoService,
   ) {}
 
   async list(organizationId: bigint, userId: bigint, query: ListProjectsQuery): Promise<Paginated<ProjectListItem>> {
@@ -152,9 +154,7 @@ export class ProjectService {
       status: p.status,
       capacity_value: p.capacity_value?.toString() ?? null,
       capacity_unit: p.capacity_unit,
-      province: p.province,
-      district: p.district,
-      village: p.village,
+      ...placeOf(p),
       address: p.address,
       latitude: p.latitude?.toString() ?? null,
       longitude: p.longitude?.toString() ?? null,
@@ -208,6 +208,7 @@ export class ProjectService {
 
   /** Start a registration: link (BU-13) or create the company, then a DRAFT project. */
   async create(organizationId: bigint, userId: bigint, input: CreateProjectInput): Promise<ProjectDetailView> {
+    const place = await this.geo.placePatch(organizationId, input);
     const id = await withTransaction(async (tx) => {
       const company = input.company_id
         ? await this.companies.requireIn(tx, organizationId, input.company_id)
@@ -219,7 +220,8 @@ export class ProjectService {
         company_id: company.id,
         code,
         name: name ?? company.name,
-        ...projectData(fields),
+        ...projectData(withoutPlace(fields)),
+        ...place,
         sector: fields.sector,
         status: 'DRAFT',
         created_by: userId,
@@ -240,7 +242,8 @@ export class ProjectService {
   /** Sections 1, 2 and the special conditions of 4. */
   async update(organizationId: bigint, userId: bigint, id: bigint, input: UpdateProjectInput): Promise<ProjectDetailView> {
     const before = await this.load(organizationId, id, { editable: true });
-    await this.repo.update(id, { ...projectData(input), updated_by: userId });
+    const place = await this.geo.placePatch(organizationId, input, placeOf(before));
+    await this.repo.update(id, { ...projectData(withoutPlace(input)), ...place, updated_by: userId });
     recordAudit({
       action: AuditAction.UPDATE,
       entityType: AUDIT_ENTITY.PROJECT,

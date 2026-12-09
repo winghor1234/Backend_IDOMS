@@ -8,7 +8,7 @@ import {
 
 const complete: SectionInput = {
   company: { name: 'ບໍລິສັດ ແສງດາວ ຈຳກັດ', tin: '0100-123456' },
-  project: { sector: 'ENERGY', province: 'ນະຄອນຫຼວງວຽງຈັນ', district: 'ໄຊເສດຖາ' },
+  project: { sector: 'ENERGY', province_id: 1n, district_id: 2n },
   contact: { full_name: 'ທ້າວ ບຸນມີ', phone: '020 5551 2345' },
   licenses: [{ type: 'BUSINESS_LICENSE', issued_date: new Date('2024-01-01'), expiry_date: new Date('2026-11-20') }],
   documentCount: 0,
@@ -24,7 +24,7 @@ describe('registration sections (prototype RSEC rules)', () => {
   it('reports each missing required section', () => {
     const s = sectionsOf({
       ...complete,
-      project: { sector: 'ENERGY', province: 'ນະຄອນຫຼວງວຽງຈັນ', district: null },
+      project: { sector: 'ENERGY', province_id: 1n, district_id: null },
       contact: null,
       licenses: [],
     });

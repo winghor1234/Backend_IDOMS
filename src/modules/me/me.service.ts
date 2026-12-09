@@ -776,6 +776,13 @@ export class MeService {
     });
   }
 
+  /** An administrator signs out one of another member's sessions (`POST /users/:id/sessions/:sid`). */
+  async revokeSessionOf(userId: bigint, sessionId: bigint): Promise<void> {
+    const session = await this.auth.findOwnedSession(sessionId, userId);
+    if (!session) throw new NotFoundError('Session not found');
+    await this.auth.revokeSession(sessionId, 'ADMIN');
+  }
+
   // ── API keys ─────────────────────────────────────────────────────────────
 
   async listApiKeys(userId: bigint, orgId: bigint | null): Promise<ApiKeyView[]> {

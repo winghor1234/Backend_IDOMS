@@ -20,24 +20,7 @@ import { EMAIL_LANES, closeQueues, getQueue, refreshQueueDepth } from './queues'
 import { handlePreviewRoute } from './preview/preview.http';
 import { handleConfigRoute } from './config.http';
 
-/**
- * The email worker entrypoint.
- *
- * Runs from the SAME image as the API — `node dist/workers/email/index.js` instead of pm2 and
- * `server.ts` — as its own Deployment. That is the whole shape of the decision: one repo
- * and one image, so templates, locales and the wire contract cannot drift between producer
- * and consumer; but two processes, so a worker crash cannot take the API down, a slow SMTP
- * server cannot occupy an API worker, and SIGTERM can drain sends in flight without holding
- * up a rollout.
- *
- * It used to be its own repo (hankha-email-send). That cost a duplicated 7-locale
- * catalogue, a duplicated template tree, a copied contract, and a provider set that could
- * only speak SMTP — while production is configured for SES.
- *
- * What runs here: two lane workers, one circuit-breaker probe, and a small HTTP server for
- * probes, metrics and template preview. No Express — three routes plus the preview seam do
- * not need a framework, and the API's middleware stack has nothing to offer a queue consumer.
- */
+
 
 const SHUTDOWN_TIMEOUT_MS = 15_000;
 const QUEUE_DEPTH_INTERVAL_MS = 15_000;
@@ -47,14 +30,7 @@ const workers: Worker[] = [];
 const probeQueues: Queue[] = [];
 let depthTimer: NodeJS.Timeout | null = null;
 
-/**
- * Fail fast and loudly on missing configuration.
- *
- * The API treats an unset REDIS_URL as a supported silent configuration because it has a
- * whole API to serve regardless. This process does not: without a queue it has nothing to
- * do, and a worker that starts, reports itself healthy and quietly delivers nothing is the
- * worst possible failure mode — it looks fine on every dashboard while mail piles up unsent.
- */
+
 function readConfig(): { key: Buffer } {
   const problems: string[] = [];
   if (!env.REDIS_URL) problems.push('REDIS_URL is empty — there is no queue to consume.');
@@ -109,10 +85,7 @@ function createHttpServer(): http.Server {
       return;
     }
 
-    // Config and preview read a request body or the database, so both are async and the 404
-    // has to move inside the
-    // promise — answering synchronously here would close the response before a handler had
-    // a chance to claim the route.
+
     const pathname = url.split('?')[0] ?? '/';
     void (async () => {
       if (await handleConfigRoute(req, res, pathname)) return;
@@ -130,9 +103,7 @@ function createHttpServer(): http.Server {
 async function bootstrap(): Promise<void> {
   const { key } = readConfig();
 
-  // BullMQ owns retry from here on. Leaving the in-process budget at 3 would multiply into
-  // 15 provider calls per message and hide every transient failure from the circuit breaker,
-  // which would then never open during the outage it exists for.
+
   setDefaultMaxAttempts(1);
 
   // The send path resolves its transport through this seam instead of `MAIL_PROVIDER` alone,
@@ -219,13 +190,7 @@ async function bootstrap(): Promise<void> {
   installShutdown(server);
 }
 
-/**
- * Graceful shutdown, in the order `server.ts` established.
- *
- * Readiness flips FIRST so kubernetes stops routing while the drain happens, then
- * `worker.close()` — which waits for jobs already in flight — then connections. The forced
- * timer is `unref()`d so it cannot itself keep the process alive.
- */
+
 function installShutdown(server: http.Server): void {
   const shutdown = (signal: string): void => {
     if (shuttingDown) return;

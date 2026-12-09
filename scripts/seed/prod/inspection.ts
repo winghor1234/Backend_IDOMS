@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@/generated/prisma/client';
 import { hashPassword } from '@/common/utils/password';
+import { seedGeoAreas } from '../shared/geo-areas';
 import { seedObligationTypes } from '../shared/obligation-types';
 
 interface DepartmentEnv {
@@ -70,5 +71,6 @@ export async function seedDepartment(prisma: PrismaClient, roleIdBySlug: Map<str
   });
 
   const types = await seedObligationTypes(prisma, org.id);
-  console.log(`  ✓ department "${env.orgName}", admin ${env.adminEmail}, ${types.size} obligation types`);
+  const areas = await seedGeoAreas(prisma, org.id);
+  console.log(`  ✓ department "${env.orgName}", admin ${env.adminEmail}, ${types.size} obligation types, ${areas} new geo areas`);
 }

@@ -31,6 +31,14 @@ rolesRoutes.get(
   asyncHandler(rolesController.get),
 );
 
+rolesRoutes.get(
+  '/:id/members',
+  authGuard,
+  requirePermission('platform.roles.read'),
+  validate({ params: roleIdParam }),
+  asyncHandler(rolesController.members),
+);
+
 rolesRoutes.post(
   '/',
   authGuard,

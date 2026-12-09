@@ -17,6 +17,7 @@ export const AUDIT_ENTITY = {
   PAYMENT: 'payment',
   CERTIFICATE: 'certificate',
   APPROVAL_REQUEST: 'approval_request',
+  GEO_AREA: 'geo_area',
 
   // One outbound email or WhatsApp message. Audited only for the platform console's Retry —
   // sending is machine-driven and far too voluminous to record, but a STAFFER deciding to

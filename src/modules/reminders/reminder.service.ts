@@ -51,19 +51,7 @@ interface Settings {
   notify_channels?: unknown;
 }
 
-/**
- * Obligation reminders (ANALYSIS §9.4 / §14): before the due date at the section-5 lead
- * times (30 / 15 / 7), on the due date, and one day late — to the company's contacts through
- * the section-5 channels, plus an in-app note to the tracking staff.
- *
- * Idempotent and safe to run anywhere, any number of times: each (obligation, point, channel,
- * recipient) is CLAIMED by inserting its `ObligationReminder` row under a unique key before
- * anything is sent, so a re-run or a second replica sends nothing twice.
- *
- * Delivery: EMAIL through the mail stack (the outbox when NOTIFY_QUEUE is on, the configured
- * provider inline otherwise); WHATSAPP needs the notify queue; SMS has no provider yet
- * (ANALYSIS §14 "[?]"), so it is logged SKIPPED rather than silently dropped.
- */
+
 export class ReminderService {
   constructor(private readonly repo: ReminderRepository = reminderRepository) {}
 

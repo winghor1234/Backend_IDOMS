@@ -28,6 +28,7 @@ import {
   STAGE_STATUSES,
   stageOf,
   SUBMITTABLE,
+  TRACKED,
 } from '@/modules/obligations/obligation.rules';
 import type {
   CreateObligationInput,
@@ -82,7 +83,13 @@ export class ObligationService {
 
   async list(organizationId: bigint, query: ListObligationsQuery): Promise<Paginated<ObligationListItem>> {
     const statuses =
-      query.status !== undefined ? [query.status] : query.stage !== undefined ? STAGE_STATUSES[query.stage] : undefined;
+      query.status !== undefined
+        ? [query.status]
+        : query.stage !== undefined
+          ? STAGE_STATUSES[query.stage]
+          : query.track
+            ? TRACKED
+            : undefined;
     const [rows, total] = await this.repo.list(organizationId, {
       q: query.q,
       statuses,

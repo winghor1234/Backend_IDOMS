@@ -77,3 +77,19 @@ describe('buildMemberListWhere', () => {
     expect(and.some((c) => 'user' in c && 'OR' in (c.user as object))).toBe(true);
   });
 });
+
+describe('buildMemberListWhere · attention filters', () => {
+  const NOW = new Date('2026-12-09T00:00:00Z');
+
+  it('mfa_off = accepted, active members without 2FA', () => {
+    const and = andOf(buildMemberListWhere(ORG, { attention: 'mfa_off' }, notDeleted, NOW));
+    expect(and).toEqual([
+      { accepted_at: { not: null }, status: 'ACTIVE', user: { status: 'ACTIVE', mfa_enabled: false } },
+    ]);
+  });
+
+  it('invite_expired = unaccepted invites whose link ran out', () => {
+    const and = andOf(buildMemberListWhere(ORG, { attention: 'invite_expired' }, notDeleted, NOW));
+    expect(and).toEqual([{ accepted_at: null, invitation_expires_at: { lt: NOW } }]);
+  });
+});

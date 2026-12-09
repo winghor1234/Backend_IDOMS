@@ -236,6 +236,33 @@ export class DuplicateTinError extends AppError {
 }
 
 /**
+ * 409 — ພູມສາດ: another area already has this code, or this Lao name under the same parent.
+ * `details.field` (allowlisted) tells the form which box to mark.
+ */
+export class GeoConflictError extends AppError {
+  readonly statusCode = 409;
+  readonly code = 'geo_conflict';
+  constructor(message: string, details: { field: 'code' | 'name_lo'; existing_id: string }) {
+    super(message, { details });
+  }
+}
+
+/**
+ * 409 — ພູມສາດ: the area is referred to, so it cannot be deleted (`reason: 'delete'` — deactivate
+ * it instead) or renamed / moved (`reason: 'locked'`). The counts let the UI say by what.
+ */
+export class GeoInUseError extends AppError {
+  readonly statusCode = 409;
+  readonly code = 'geo_in_use';
+  constructor(
+    message: string,
+    details: { reason: 'delete' | 'locked'; field?: 'name_lo' | 'parent_id'; projects: number; companies: number; children: number },
+  ) {
+    super(message, { details });
+  }
+}
+
+/**
  * 400 — submit with required registration sections missing. `details.missing_sections`
  * (allowlisted) tells the hub which sections to highlight.
  */

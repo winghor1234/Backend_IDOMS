@@ -60,6 +60,7 @@ export const INSPECTION_CODES = [
   'certificates.sign', // sign or revoke a certificate (ຫົວໜ້າ)
   'reports.read', // ລາຍງານ — collection by sector / province, Excel export (every role)
   'approvals.read', // the shared approval queue
+  'geo.manage', // ພູມສາດ — add / edit / deactivate / delete areas (administrator; everyone reads)
 ];
 
 const CATALOG = definePermissionCatalog({

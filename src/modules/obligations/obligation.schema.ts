@@ -29,6 +29,11 @@ export const listObligationsQuery = paginationQuery.extend({
   stage: z.coerce.number().int().min(0).max(5).optional(),
   status: z.enum(OBLIGATION_STATUSES).optional(),
   project_id: zIdOptional(),
+  /** Only the chase list (`TRACKED`: notified, collecting, escalated). */
+  track: z
+    .enum(['true', 'false'])
+    .transform((v) => v === 'true')
+    .optional(),
   /** Only open obligations past their due date. */
   overdue: z
     .enum(['true', 'false'])

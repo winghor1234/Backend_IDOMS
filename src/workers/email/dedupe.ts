@@ -1,31 +1,5 @@
 import type { Redis } from 'ioredis'
 
-/**
- * Suppress the duplicate send that at-least-once delivery makes inevitable.
- *
- * THE FAILURE THIS EXISTS FOR: a worker hands a message to SMTP, the provider accepts it,
- * and the pod is OOM-killed before BullMQ records the completion. BullMQ's lock expires,
- * another worker picks the job up, and the customer gets the message twice. For a password
- * reset that is untidy; for an invite it is two live links to one seat and a support ticket.
- *
- * THE PROTOCOL, and why it is three calls rather than one:
- *
- *   claim()    SET <key> inflight NX EX 900   — before touching the provider
- *   confirm()  SET <key> sent        EX 86400 — after it accepted
- *   release()  DEL <key>                      — after a failure we intend to retry
- *
- * `release` on failure is the part that is easy to forget and fatal to omit: without it a
- * transient error would leave the key set, and BullMQ's retry five seconds later would find
- * it and silently skip a message that was never actually sent.
- *
- * The 15-minute in-flight TTL is the safety net for the case `release` cannot cover — a
- * process killed between the provider call and either follow-up. It comfortably spans
- * BullMQ's retry window (first backoff 5s, five attempts), so a crash cannot produce a
- * duplicate; and it expires on its own, so a crash cannot permanently block a message
- * either. That trade is the whole design: we would rather drop a message that was probably
- * delivered than send a bill twice.
- */
-
 /** Long enough to cover the entire BullMQ retry chain, short enough to self-heal. */
 const INFLIGHT_TTL_SECONDS = 900
 

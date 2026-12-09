@@ -61,6 +61,9 @@ export interface ProjectDetailView {
   status: string;
   capacity_value: string | null;
   capacity_unit: string | null;
+  province_id: bigint | null;
+  district_id: bigint | null;
+  village_id: bigint | null;
   province: string | null;
   district: string | null;
   village: string | null;

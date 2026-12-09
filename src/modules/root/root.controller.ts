@@ -18,12 +18,7 @@ const STARTED_AT = new Date(Date.now() - Math.floor(process.uptime() * 1000)).to
 /** Hosts are attacker-controlled headers; only reflect one that looks like a host. */
 const HOST_RE = /^[A-Za-z0-9._\-[\]]+(:\d{1,5})?$/;
 
-/**
- * Absolute base URL of this deployment, used to build copy-paste snippets. Falls back to
- * the configured port when the Host header is absent or malformed, so the page never
- * echoes junk from a spoofed request. `trust proxy` is on, so `req.protocol` is correct
- * behind Cloudflare.
- */
+
 function resolveOrigin(req: Request): string {
   const host = req.get('host');
   if (host && HOST_RE.test(host)) return `${req.protocol}://${host}`;
@@ -46,18 +41,11 @@ function duration(seconds: number): string {
   return parts.length ? parts.join(' ') : `${seconds}s`;
 }
 
-/**
- * Non-secret operational settings, for the dev-only diagnostics panel. NEVER returned in
- * production: knowing the exact rate limit, token lifetimes, storage layout and CORS
- * allow-list is reconnaissance an unauthenticated caller has no business getting from the
- * front door.
- */
+
 function buildRuntime(): RootFact[] {
   if (env.isProd) return [];
 
-  // Deliberately no pid, platform or RSS here: the header chips already carry those
-  // three, and printing them twice on one page invites the reader to hunt for a
-  // difference between two numbers that come from the same call.
+
   const facts: RootFact[] = [
     { k: 'Host', v: os.hostname() },
     { k: 'Port', v: String(env.PORT) },
@@ -89,11 +77,7 @@ function buildRuntime(): RootFact[] {
   return facts;
 }
 
-/**
- * Publicly reachable endpoints, reflecting current config. Config-gated entries stay in
- * the list with `enabled: false` and a hint rather than disappearing — an endpoint that
- * exists but is switched off is more useful to describe than to hide.
- */
+
 function buildLinks(): RootLink[] {
   return [
     {
@@ -168,12 +152,7 @@ function buildResources(): RootResource[] {
   }));
 }
 
-/**
- * Sibling frontend apps, dev-only. Their prod subdomains exist in ALLOWED_ORIGINS but the
- * subdomain→app mapping there isn't unambiguous enough to surface as a labelled link (e.g.
- * `manage.` vs `vender.` vs `admin.`), so this stays scoped to the well-known local ports
- * documented in the root CLAUDE.md rather than guessing at production URLs.
- */
+
 function buildApps(): RootLink[] {
   if (!env.isDev) return [];
 
@@ -206,11 +185,6 @@ function buildApps(): RootLink[] {
 }
 
 export const rootController = {
-  /**
-   * Service index for `GET /`. Content-negotiated: browsers get a system-info
-   * landing page; programmatic clients (curl, or fetch with a wildcard Accept
-   * header) get a JSON index. `?format=json|html` forces either representation.
-   */
   index(req: Request, res: Response): void {
     const links = buildLinks();
     const resources = buildResources();

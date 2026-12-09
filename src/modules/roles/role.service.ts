@@ -12,7 +12,7 @@ import { paginate, type Paginated, type PaginationParams } from '@/common/utils/
 import { DANGER_ZONE_CODES, isKnownPermissionCode } from '@/config/permissions';
 import { type RoleRepository, roleRepository } from '@/modules/roles/role.repository';
 import type { CreateRoleInput, UpdateRoleInput } from '@/modules/roles/role.schema';
-import type { PermissionView, RoleView } from '@/modules/roles/role.types';
+import type { PermissionView, RoleMemberView, RoleView } from '@/modules/roles/role.types';
 
 type RoleWithPerms = Prisma.RoleGetPayload<{
   include: { permissions: { include: { permission: true } }; _count: { select: { members: true } } };
@@ -26,6 +26,12 @@ type RoleWithPerms = Prisma.RoleGetPayload<{
  */
 function catalogCodes(role: RoleWithPerms): string[] {
   return role.permissions.map((rp) => rp.permission.code).filter(isKnownPermissionCode);
+}
+
+/** What a role grants right now — nothing while it is deactivated (its members lose access at once). */
+function grantedCodes(role: Pick<RoleWithPerms, 'is_active' | 'permissions'>): string[] {
+  if (!role.is_active) return [];
+  return role.permissions.map((rp) => rp.permission?.code).filter((c): c is string => Boolean(c));
 }
 
 function toView(role: RoleWithPerms): RoleView {
@@ -54,8 +60,7 @@ export class RoleService {
   async getPermissionCodes(roleId: bigint | null | undefined): Promise<string[]> {
     if (!roleId) return [];
     const role = await this.repo.findWithPermissions(roleId);
-    if (!role) return [];
-    return role.permissions.map((rp) => rp.permission?.code).filter((c): c is string => Boolean(c));
+    return role ? grantedCodes(role) : [];
   }
 
   /**
@@ -74,10 +79,7 @@ export class RoleService {
     if (!roleId) return { role: null, codes: [] };
     const role = await this.repo.findWithPermissions(roleId);
     if (!role) return { role: null, codes: [] };
-    return {
-      role: { id: role.id, name: role.name },
-      codes: role.permissions.map((rp) => rp.permission?.code).filter((c): c is string => Boolean(c)),
-    };
+    return { role: { id: role.id, name: role.name }, codes: grantedCodes(role) };
   }
 
   async listRoles(organizationId: bigint, params: PaginationParams): Promise<Paginated<RoleView>> {
@@ -89,6 +91,14 @@ export class RoleService {
     const role = await this.repo.findVisible(organizationId, roleId);
     if (!role) throw new NotFoundError('Role not found');
     return toView(role);
+  }
+
+  /** GET /roles/:id/members — who holds the role in this org (the detail page's aside). */
+  async listMembers(organizationId: bigint, roleId: bigint): Promise<RoleMemberView[]> {
+    const role = await this.repo.findVisible(organizationId, roleId);
+    if (!role) throw new NotFoundError('Role not found');
+    const rows = await this.repo.listMembers(organizationId, roleId);
+    return rows.map(({ user }) => ({ user_id: user.id, name: user.name, email: user.email, avatar_url: user.avatar_url }));
   }
 
   async listPermissions(): Promise<PermissionView[]> {

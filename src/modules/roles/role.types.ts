@@ -11,6 +11,14 @@ export interface RoleView {
   created_at: string;
 }
 
+/** A member holding a role (GET /roles/:id/members). */
+export interface RoleMemberView {
+  user_id: bigint;
+  name: string | null;
+  email: string | null;
+  avatar_url: string | null;
+}
+
 /** A permission catalog entry (for the permission-matrix UI). */
 export interface PermissionView {
   id: bigint;

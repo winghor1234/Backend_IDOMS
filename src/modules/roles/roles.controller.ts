@@ -17,6 +17,10 @@ export const rolesController = {
     res.json(await roleService.getRole(req.authContext!.organization.id, idOf(req, 'id')));
   },
 
+  async members(req: Request, res: Response): Promise<void> {
+    res.json(await roleService.listMembers(req.authContext!.organization.id, idOf(req, 'id')));
+  },
+
   async create(req: Request, res: Response): Promise<void> {
     res.status(201).json(await roleService.createRole(req.authContext!.organization.id, req.body));
   },

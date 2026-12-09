@@ -56,6 +56,10 @@ export interface MemberView {
   staff_id: string | null;
   staff_title: string | null;
   staff_note: string | null;
+  /** Work unit (ໜ່ວຍງານ): TRACKING | INSPECTION | FINANCE | OFFICE. */
+  unit: string | null;
+  /** Why the member was suspended / deactivated, when a reason was given. */
+  status_reason: string | null;
   barcode: string | null;
   has_badge: boolean;
 }
@@ -139,6 +143,10 @@ export interface UserStatsView {
   suspended: number;
   pending: number;
   mfa_enabled: number;
+  /** Active members who have not turned on 2FA. */
+  mfa_off: number;
+  /** Invites whose link ran out before it was used. */
+  invite_expired: number;
 }
 
 /**
