@@ -32,7 +32,12 @@ const pathOf = (row: GeoRow): string[] => [...trailOf(row).map((t) => t.name_lo)
 
 function usageOf(row: GeoRow, counts: UsageCounts): GeoUsage {
   const key = row.id.toString();
-  return { projects: counts.projects.get(key) ?? 0, companies: counts.companies.get(key) ?? 0, children: row._count.children };
+  return {
+    projects: counts.projects.get(key) ?? 0,
+    companies: counts.companies.get(key) ?? 0,
+    branches: counts.branches.get(key) ?? 0,
+    children: row._count.children,
+  };
 }
 
 function toView(row: GeoRow, counts: UsageCounts): GeoAreaView {
@@ -196,7 +201,7 @@ export class GeoService {
     const row = await this.require(organizationId, id);
     const [current] = await this.views(organizationId, [row]);
     if (movesUsedArea(row, input, current!.usage)) {
-      throw new GeoInUseError('This area is used by projects or companies; it cannot move to another parent', {
+      throw new GeoInUseError('This area is used by projects, companies or branches; it cannot move to another parent', {
         reason: 'locked',
         field: 'parent_id',
         ...current!.usage,

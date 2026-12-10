@@ -1,24 +1,30 @@
 import type { ProjectStatus } from '@/generated/prisma/client';
 
 /**
- * Registration sections (BU-3). 1–4 are required to submit; 5–7 are optional at registration.
- * Section 5 (obligation & reminders) and 7 (price & payment) live on the project's
- * registration `ObligationSchedule` (see `ScheduleSettings`).
+ * Registration sections, in the design's order (`Biz` form): 1 basic · 2 location · 3 contact ·
+ * 4 legal · 5 payment · 6 notify · 7 documents. 1–5 are required to save the registration.
+ * Sections 5 and 6 live on the project's registration `ObligationSchedule` (`ScheduleSettings`).
  */
-export const SECTION_KEYS = ['basic', 'location', 'contact', 'legal', 'obligation', 'documents', 'price'] as const;
+export const SECTION_KEYS = ['basic', 'location', 'contact', 'legal', 'payment', 'notify', 'documents'] as const;
 export type SectionKey = (typeof SECTION_KEYS)[number];
-export const REQUIRED_SECTIONS: readonly SectionKey[] = ['basic', 'location', 'contact', 'legal'];
+export const REQUIRED_SECTIONS: readonly SectionKey[] = ['basic', 'location', 'contact', 'legal', 'payment'];
 
 export interface SectionInput {
   company: { name: string; tin: string };
-  project: { sector: string | null; province_id: bigint | null; district_id: bigint | null };
-  contact: { full_name: string; phone: string | null } | null;
+  project: {
+    sector: string | null;
+    province_id: bigint | null;
+    district_id: bigint | null;
+    village_id: bigint | null;
+    village: string | null;
+  };
+  contact: { full_name: string; phone: string | null; email: string | null } | null;
   licenses: Array<{ type: string; issued_date: Date | null; expiry_date: Date | null }>;
   documentCount: number;
   schedule?: { amount: bigint; settings: ScheduleSettings } | null;
 }
 
-/** Sections 5 and 7, kept in `ObligationSchedule.calc_params` (frequency/amount are columns). */
+/** Sections 5 and 6, kept in `ObligationSchedule.calc_params` (frequency/amount are columns). */
 export interface ScheduleSettings {
   pay_channel?: string;
   notify_days?: number;
@@ -28,25 +34,32 @@ export interface ScheduleSettings {
   bank?: string | null;
 }
 
-/** Section 5 decides section 7: a bank transfer is paid online, cash in cash (no bank). */
+/** The channel decides the method: bank transfer → online with a bank, TaxRIS → online, cash → cash. */
 export function alignPayMethod(s: ScheduleSettings): ScheduleSettings {
   if (s.pay_channel === 'BANK_TRANSFER') return { ...s, pay_method: 'ONLINE' };
+  if (s.pay_channel === 'TAXRIS') return { ...s, pay_method: 'ONLINE', bank: null };
   if (s.pay_channel === 'CASH') return { ...s, pay_method: 'CASH', bank: null };
   return s;
 }
 
+const hasLicense = (i: SectionInput, type: string) => i.licenses.some((l) => l.type === type);
+
 export type Sections = Record<SectionKey, boolean>;
 
-/** The prototype's `RSEC` completeness rules, on real data. */
+/** The design's required fields per section (`Biz` form `required`), on real data. */
 export function sectionsOf(i: SectionInput): Sections {
+  const p = i.project;
   return {
-    basic: Boolean(i.company.name && i.company.tin && i.project.sector),
-    location: Boolean(i.project.province_id && i.project.district_id),
-    contact: Boolean(i.contact?.full_name && i.contact.phone),
-    legal: i.licenses.some((l) => l.type === 'BUSINESS_LICENSE' && l.issued_date && l.expiry_date),
-    obligation: Boolean(i.schedule?.settings.notify_channels?.length),
+    basic: Boolean(i.company.name && i.company.tin && p.sector),
+    location: Boolean(p.province_id && p.district_id && (p.village_id || p.village)),
+    contact: Boolean(i.contact?.full_name && i.contact.phone && i.contact.email),
+    legal:
+      hasLicense(i, 'CA_MOU') &&
+      hasLicense(i, 'ECC') &&
+      i.licenses.some((l) => l.type === 'BUSINESS_LICENSE' && l.expiry_date),
+    payment: Boolean(i.schedule && i.schedule.amount > 0n),
+    notify: Boolean(i.schedule?.settings.notify_channels?.length),
     documents: i.documentCount > 0,
-    price: Boolean(i.schedule && i.schedule.amount > 0n && i.schedule.settings.plan_months),
   };
 }
 
@@ -55,14 +68,19 @@ export function missingRequired(s: Sections): SectionKey[] {
 }
 
 /**
- * Project state machine (ANALYSIS §7.2, adapted to the schema):
- *   DRAFT ──submit──▶ ACTIVE  (registration needs no approval)
- * PENDING_REVIEW / RETURNED only exist on rows from before that; submitting them activates too.
+ * Project state machine (registration follows the approval workflow — user decision 2026-12-10):
+ *   DRAFT / RETURNED ──submit──▶ PENDING_REVIEW ──last approval──▶ ACTIVE
+ *                                       ├─ return ──▶ RETURNED (fix and resubmit)
+ *                                       └─ reject ──▶ CLOSED
+ * The profile is locked while it waits for a decision, so the approver judges what was sent.
+ * After approval it stays editable (every change is audited); only CLOSED is frozen.
  */
-// The profile stays editable after submission (and after approval) — a finished section can
-// always be corrected; every change is audited. Only a CLOSED project is frozen.
-export const EDITABLE: readonly ProjectStatus[] = ['DRAFT', 'PENDING_REVIEW', 'RETURNED', 'ACTIVE', 'SUSPENDED'];
-export const SUBMITTABLE: readonly ProjectStatus[] = ['DRAFT', 'PENDING_REVIEW', 'RETURNED'];
+export const EDITABLE: readonly ProjectStatus[] = ['DRAFT', 'RETURNED', 'ACTIVE', 'SUSPENDED'];
+export const SUBMITTABLE: readonly ProjectStatus[] = ['DRAFT', 'RETURNED'];
 export const DELETABLE: readonly ProjectStatus[] = ['DRAFT'];
+
+/** "ປິດໃຊ້ງານ" ACTIVE → SUSPENDED (no new obligations; history stays) and back. */
+export const canSuspend = (s: ProjectStatus): boolean => s === 'ACTIVE';
+export const canReactivate = (s: ProjectStatus): boolean => s === 'SUSPENDED';
 
 export const isEditable = (s: ProjectStatus): boolean => EDITABLE.includes(s);

@@ -61,6 +61,8 @@ export const INSPECTION_CODES = [
   'reports.read', // ລາຍງານ — collection by sector / province, Excel export (every role)
   'approvals.read', // the shared approval queue
   'geo.manage', // ພູມສາດ — add / edit / deactivate / delete areas (administrator; everyone reads)
+  'branches.manage', // ສາຂາ — branches + branch heads (administrator; everyone reads the picker)
+  'approvals.workflow.manage', // ຂັ້ນຕອນອະນຸມັດ — edit + publish approval workflows (administrator; everyone reads)
 ];
 
 const CATALOG = definePermissionCatalog({

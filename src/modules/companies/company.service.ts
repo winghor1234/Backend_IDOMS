@@ -4,6 +4,7 @@ import { AUDIT_ENTITY, recordAudit } from '@/common/audit';
 import { DuplicateTinError, NotFoundError } from '@/common/errors';
 import { paginate, type Paginated } from '@/common/utils/pagination';
 import { withTransaction } from '@/infra/prisma';
+import { branchService, type BranchService } from '@/modules/branches/branch.service';
 import { geoService, type GeoService, placeOf, withoutPlace } from '@/modules/geo/geo.service';
 import {
   type CompanyDetailRow,
@@ -52,6 +53,7 @@ function toView(c: CompanyRow): CompanyView {
     phone: c.phone,
     email: c.email,
     note: c.note,
+    branch: c.branch,
     created_at: c.created_at.toISOString(),
     updated_at: c.updated_at.toISOString(),
     primary_contact: primary ? contactView(primary) : null,
@@ -72,6 +74,7 @@ export class CompanyService {
   constructor(
     private readonly repo: CompanyRepository = companyRepository,
     private readonly geo: GeoService = geoService,
+    private readonly branches: BranchService = branchService,
   ) {}
 
   async list(organizationId: bigint, query: ListCompaniesQuery): Promise<Paginated<CompanyView>> {
@@ -110,6 +113,7 @@ export class CompanyService {
       throw new DuplicateTinError(undefined, { company_id: clash.id.toString(), deleted: clash.deleted_at !== null });
     }
     const place = await this.geo.placePatch(organizationId, input);
+    await this.branches.assertAssignable(organizationId, input.branch_id);
     const company = await repo.create({
       organization_id: organizationId,
       ...withoutPlace(input),
@@ -142,6 +146,7 @@ export class CompanyService {
       if (clash && clash.id !== id) throw new DuplicateTinError(undefined, { company_id: clash.id.toString(), deleted: clash.deleted_at !== null });
     }
     const place = await this.geo.placePatch(organizationId, input, placeOf(existing));
+    await this.branches.assertAssignable(organizationId, input.branch_id, existing.branch_id);
     await this.repo.update(id, { ...withoutPlace(input), ...place, updated_by: userId });
     recordAudit({
       action: AuditAction.UPDATE,

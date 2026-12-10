@@ -4,10 +4,14 @@ import { asyncHandler } from '@/common/utils/asyncHandler';
 import { authGuard, requireAnyPermission, requirePermission, validate } from '@/common/middleware';
 import { obligationsController } from '@/modules/obligations/obligations.controller';
 import {
+  addDocumentSchema,
   cancelSchema,
   createObligationSchema,
   decisionSchema,
+  documentParams,
+  exportObligationsQuery,
   listObligationsQuery,
+  obligationSummaryQuery,
   noteSchema,
   objectionSchema,
   obligationIdParam,
@@ -20,20 +24,28 @@ import { recordPaymentSchema } from '@/modules/payments/payment.schema';
  * Mounted at /api/v1/obligations — ລາຍການພັນທະ (ຂັ້ນຕອນທີ 2).
  *   read:    obligations.read
  *   write:   obligations.manage (ຝ່າຍຕິດຕາມພັນທະ) — create, edit, submit, follow up, cancel
- *   decide:  obligations.review / obligations.approve (ຝ່າຍກວດກາ) — the service checks the step
+ *   decide:  obligations.review / obligations.approve (ຝ່າຍກວດກາ), or anyone assigned to a workflow
+ *            stage (approvals.read) — the approval service checks the open step
  */
 export const obligationsRoutes = Router();
 obligationsRoutes.use(broadcastWrites('obligations'));
 
 const read = [authGuard, requirePermission('obligations.read')];
 const manage = [authGuard, requirePermission('obligations.manage')];
-const decide = [authGuard, requireAnyPermission('obligations.review', 'obligations.approve')];
+const decide = [authGuard, requireAnyPermission('obligations.review', 'obligations.approve', 'approvals.read')];
 const byId = validate({ params: obligationIdParam });
 
 obligationsRoutes.get('/', ...read, validate({ query: listObligationsQuery }), asyncHandler(obligationsController.list));
 // Literal path BEFORE `/:id`.
 obligationsRoutes.get('/types', ...read, asyncHandler(obligationsController.types));
 obligationsRoutes.get('/stats', ...read, asyncHandler(obligationsController.stats));
+obligationsRoutes.get('/summary', ...read, validate({ query: obligationSummaryQuery }), asyncHandler(obligationsController.summary));
+obligationsRoutes.get(
+  '/export.xlsx',
+  ...read,
+  validate({ query: exportObligationsQuery }),
+  asyncHandler(obligationsController.exportXlsx),
+);
 obligationsRoutes.post('/', ...manage, validate({ body: createObligationSchema }), asyncHandler(obligationsController.create));
 obligationsRoutes.get('/:id', ...read, byId, asyncHandler(obligationsController.get));
 obligationsRoutes.patch(
@@ -50,6 +62,24 @@ obligationsRoutes.post(
   asyncHandler(obligationsController.submit),
 );
 obligationsRoutes.post(
+  '/:id/withdraw',
+  ...manage,
+  validate({ params: obligationIdParam, body: cancelSchema }),
+  asyncHandler(obligationsController.withdraw),
+);
+obligationsRoutes.post(
+  '/:id/documents',
+  ...manage,
+  validate({ params: obligationIdParam, body: addDocumentSchema }),
+  asyncHandler(obligationsController.addDocument),
+);
+obligationsRoutes.delete(
+  '/:id/documents/:docId',
+  ...manage,
+  validate({ params: documentParams }),
+  asyncHandler(obligationsController.removeDocument),
+);
+obligationsRoutes.post(
   '/:id/approve',
   ...decide,
   validate({ params: obligationIdParam, body: decisionSchema }),
@@ -60,6 +90,12 @@ obligationsRoutes.post(
   ...decide,
   validate({ params: obligationIdParam, body: returnSchema }),
   asyncHandler(obligationsController.returnForFix),
+);
+obligationsRoutes.post(
+  '/:id/reject',
+  ...decide,
+  validate({ params: obligationIdParam, body: returnSchema }),
+  asyncHandler(obligationsController.reject),
 );
 obligationsRoutes.post(
   '/:id/collect',

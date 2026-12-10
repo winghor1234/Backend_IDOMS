@@ -47,7 +47,7 @@ function fakeRepo(projectsByArea: Record<string, number> = {}) {
     findByName: async (_org: bigint, level: GeoLevel, parentId: bigint | null, name: string) =>
       rows.find((r) => r.level === level && r.parent_id === parentId && r.name_lo === name) ?? null,
     children: async (_org: bigint, parentId: bigint) => rows.filter((r) => r.parent_id === parentId),
-    usage: async (): Promise<UsageCounts> => ({ projects: new Map(Object.entries(projectsByArea)), companies: new Map() }),
+    usage: async (): Promise<UsageCounts> => ({ projects: new Map(Object.entries(projectsByArea)), companies: new Map(), branches: new Map() }),
     relabel: async (_org: bigint, level: GeoLevel, id: bigint, name: string) => {
       relabels.push({ level, id, name });
     },
@@ -73,7 +73,7 @@ const service = (repo: GeoRepository) => new GeoService(repo, noTransaction, peo
 describe('GeoService', () => {
   it('reports usage and the path of an area', async () => {
     const d = await service(fakeRepo({ '2': 2 }).repo).get(ORG, 2n);
-    expect(d.usage).toEqual({ projects: 2, companies: 0, children: 0 });
+    expect(d.usage).toEqual({ projects: 2, companies: 0, branches: 0, children: 0 });
     expect(d.in_use).toBe(true);
     expect(d.full_name).toBe('ເມືອງ ຈັນທະບູລີ, ນະຄອນຫຼວງວຽງຈັນ');
     expect(d.trail.map((t) => t.name_lo)).toEqual(['ນະຄອນຫຼວງວຽງຈັນ']);

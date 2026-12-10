@@ -21,7 +21,7 @@ export interface ProjectDocumentView {
   created_at: string;
 }
 
-/** List row (BU-12): company, sector, province, TIN and the business-license expiry. */
+/** List row (design `Biz`): company + TIN, sector, place, license expiry, outstanding balance, pin. */
 export interface ProjectListItem {
   id: bigint;
   code: string;
@@ -29,11 +29,41 @@ export interface ProjectListItem {
   sector: string;
   status: string;
   province: string | null;
+  district: string | null;
+  latitude: string | null;
+  longitude: string | null;
   capacity_value: string | null;
   capacity_unit: string | null;
   company: { id: bigint; name: string; tin: string };
   license_expiry_date: string | null;
+  /** ຍອດຄ້າງ: what the project's open obligations still owe. */
+  owed: string;
   updated_at: string;
+}
+
+/** Tab counts of the list (`GET /projects/summary`). */
+export interface ProjectSummary {
+  all: number;
+  active: number;
+  expiring: number;
+  suspended: number;
+  /** Waiting for the registration approval. */
+  pending: number;
+  /** Being filled in: drafts and registrations sent back for correction. */
+  draft: number;
+}
+
+/** One line of the "ປະຫວັດ" tab: an audited change of the project or its company. */
+export interface ProjectHistoryItem {
+  id: bigint;
+  entity: 'project' | 'company';
+  action: string;
+  summary_key: string | null;
+  /** Changed fields, for UPDATE rows. */
+  fields: string[];
+  reason: string | null;
+  actor_name: string | null;
+  at: string;
 }
 
 export interface ProjectScheduleView {
@@ -82,8 +112,18 @@ export interface ProjectDetailView {
   company: CompanyView;
   licenses: ProjectLicenseView[];
   documents: ProjectDocumentView[];
-  /** Sections 5 + 7 (the registration obligation schedule); null until either is saved. */
+  /** Sections 5 + 6 (the registration obligation schedule); null until either is saved. */
   schedule: ProjectScheduleView | null;
+  owed: string;
+  /** The latest registration approval request (open, returned, rejected or approved). */
+  approval: {
+    request_id: bigint;
+    status: string;
+    /** Why it was sent back / rejected. */
+    comment: string | null;
+  } | null;
+  suspended_reason: string | null;
+  suspended_at: string | null;
   sections: Sections;
   missing_sections: SectionKey[];
   editable: boolean;

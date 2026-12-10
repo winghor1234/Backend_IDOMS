@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { zOptionalEmail, zOptionalUsername } from '@/common/validation/blank-to-null';
-import { zId, zIdOptional } from '@/common/validation/id-schema';
+import { zId, zIdNullable, zIdOptional } from '@/common/validation/id-schema';
 import { passwordSchema } from '@/common/validation/password';
 import { paginationQuery } from '@/common/utils/pagination';
 
@@ -22,6 +22,7 @@ export const listUsersQuery = paginationQuery.extend({
   q: z.string().trim().min(1).max(120).optional(),
   status: z.enum(MEMBER_STATUSES).optional(),
   role_id: zIdOptional(),
+  branch_id: zIdOptional(),
   attention: z.enum(MEMBER_ATTENTION).optional(),
 });
 
@@ -49,6 +50,7 @@ export const inviteUserSchema = z
     staff_title: z.string().max(120).nullable().optional(),
     staff_note: z.string().max(500).nullable().optional(),
     unit: z.enum(MEMBER_UNITS).nullable().optional(),
+    branch_id: zIdNullable(),
     // Shape is checked by `users.barcode-guard.ts` (EAN-13/UPC-A check digit, control chars),
     // not here — same split as every other `*.schema.ts` that carries a barcode field.
     barcode: z.string().max(64).nullable().optional(),
@@ -118,6 +120,8 @@ export const memberProfileSchema = z.object({
   staff_note: z.string().max(500).nullable().optional(),
   barcode: z.string().max(64).nullable().optional(),
   unit: z.enum(MEMBER_UNITS).nullable().optional(),
+  /** ສາຂາ; absent = keep. */
+  branch_id: zIdNullable(),
 });
 
 /** POST /users/:id/badge/regenerate — expiry is optional; omitting it keeps the current mode. */

@@ -58,6 +58,8 @@ export interface MemberView {
   staff_note: string | null;
   /** Work unit (ໜ່ວຍງານ): TRACKING | INSPECTION | FINANCE | OFFICE. */
   unit: string | null;
+  /** ສາຂາ the member belongs to. */
+  branch: { id: bigint; name: string } | null;
   /** Why the member was suspended / deactivated, when a reason was given. */
   status_reason: string | null;
   barcode: string | null;

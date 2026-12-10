@@ -100,6 +100,9 @@ const DETAIL_BEARING = new Set([
   'incomplete_sections',
   'geo_conflict',
   'geo_in_use',
+  'branch_conflict',
+  'workflow_not_ready',
+  'branch_in_use',
 ]);
 
 

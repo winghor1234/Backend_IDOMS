@@ -1,5 +1,7 @@
 import { z } from 'zod';
+import { zIdCsv } from '@/common/validation/id-list';
 import { zId, zIdOptional } from '@/common/validation/id-schema';
+import { SECTORS } from '@/modules/projects/project.schema';
 import { paginationQuery } from '@/common/utils/pagination';
 import { sortQuery } from '@/common/utils/sorting';
 
@@ -22,9 +24,16 @@ const date = z.iso.date();
 /** Whole kip, up to 10^15 — sent as a number or a digit string. */
 const amount = z.coerce.number().int().min(0).max(1e15);
 
-export const listObligationsQuery = paginationQuery.extend({
-  /** Company name, project name/code or obligation code. */
+/** The list's filters (design `Obl` toolbar), shared by the list, its summary and the export. */
+const obligationFilters = {
+  /** Company name / TIN, project name/code or obligation code. */
   q: z.string().trim().min(1).max(120).optional(),
+  province: z.string().trim().max(80).optional(),
+  sector: z.enum(SECTORS).optional(),
+  obligation_type_id: zIdOptional(),
+  /** Due date range, inclusive. */
+  due_from: date.optional(),
+  due_to: date.optional(),
   /** Pipeline stage 0–5 (see `STAGE_STATUSES`). */
   stage: z.coerce.number().int().min(0).max(5).optional(),
   status: z.enum(OBLIGATION_STATUSES).optional(),
@@ -39,7 +48,21 @@ export const listObligationsQuery = paginationQuery.extend({
     .enum(['true', 'false'])
     .transform((v) => v === 'true')
     .optional(),
+};
+
+export const listObligationsQuery = paginationQuery.extend({
+  ...obligationFilters,
   ...sortQuery(OBLIGATION_SORT_FIELDS, 'due_date', 'asc'),
+});
+
+/** GET /obligations/summary — the stage-tab counts and the found total for the same filters. */
+export const obligationSummaryQuery = z.object(obligationFilters);
+
+/** "ສົ່ງອອກ" — the list's filters, every row (or only the ticked `ids`). */
+export const exportObligationsQuery = z.object({
+  ...obligationFilters,
+  ...sortQuery(OBLIGATION_SORT_FIELDS, 'due_date', 'asc'),
+  ids: zIdCsv().optional(),
 });
 
 export const obligationIdParam = z.object({ id: zId() });
@@ -51,6 +74,8 @@ export const createObligationSchema = z.object({
   amount: amount.optional(),
   due_date: date.optional(),
   note: z.string().trim().max(1000).optional(),
+  /** Evidence uploaded first (`POST /files`), attached to the new draft. */
+  file_ids: z.array(zId()).max(20).optional(),
 });
 
 export const updateObligationSchema = z
@@ -94,6 +119,16 @@ export const decisionSchema = z.object({ comment: z.string().trim().max(1000).op
 export const returnSchema = z.object({ comment: z.string().trim().min(1, 'A reason is required').max(1000) });
 export const cancelSchema = z.object({ reason: z.string().trim().min(1, 'A reason is required').max(1000) });
 
+/** "ແນບຫຼັກຖານ" — an uploaded file attached to the obligation. */
+export const addDocumentSchema = z.object({
+  file_id: zId(),
+  title: z.string().trim().max(200).optional(),
+});
+export const documentParams = z.object({ id: zId(), docId: zId() });
+
+export type ObligationFilters = z.infer<typeof obligationSummaryQuery>;
+export type ExportObligationsQuery = z.infer<typeof exportObligationsQuery>;
+export type AddDocumentInput = z.infer<typeof addDocumentSchema>;
 export type ListObligationsQuery = z.infer<typeof listObligationsQuery>;
 export type CreateObligationInput = z.infer<typeof createObligationSchema>;
 export type UpdateObligationInput = z.infer<typeof updateObligationSchema>;

@@ -77,6 +77,7 @@ const withDetails = {
   // through as an argument, so a resend — which has no actor parameter — still names the
   // person who originally invited them instead of falling back to "You have been invited".
   invited_by: { select: { name: true } },
+  branch: { select: { id: true, name: true } },
 } satisfies Prisma.OrganizationMemberInclude;
 
 /**
@@ -93,7 +94,7 @@ const withDetails = {
  */
 export function buildMemberListWhere(
   organizationId: bigint,
-  opts: { q?: string; status?: string; role_id?: bigint; attention?: MemberAttention },
+  opts: { q?: string; status?: string; role_id?: bigint; branch_id?: bigint; attention?: MemberAttention },
   notDeleted: { deleted_at: null },
   now: Date = new Date(),
 ): Prisma.OrganizationMemberWhereInput {
@@ -136,6 +137,7 @@ export function buildMemberListWhere(
     organization_id: organizationId,
     ...notDeleted,
     ...(opts.role_id ? { role_id: opts.role_id } : {}),
+    ...(opts.branch_id ? { branch_id: opts.branch_id } : {}),
     ...(and.length ? { AND: and } : {}),
   };
 }
@@ -177,6 +179,7 @@ export class UsersRepository extends BaseRepository {
       q?: string;
       status?: string;
       role_id?: bigint;
+      branch_id?: bigint;
       attention?: MemberAttention;
     },
   ) {
@@ -506,6 +509,7 @@ export class UsersRepository extends BaseRepository {
     staff_title: string | null;
     staff_note: string | null;
     unit?: string | null;
+    branch_id?: bigint | null;
     barcode: string;
     invited_by_id: bigint;
     /** Null together with `invitation_expires_at` for a member created WITH a password. */
@@ -524,6 +528,7 @@ export class UsersRepository extends BaseRepository {
           staff_title: data.staff_title,
           staff_note: data.staff_note,
           unit: data.unit ?? null,
+          branch_id: data.branch_id ?? null,
           barcode: data.barcode,
           invited_by_id: data.invited_by_id,
           invitation_token_hash: data.invitation_token_hash,

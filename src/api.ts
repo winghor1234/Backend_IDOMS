@@ -16,6 +16,7 @@ import { trashRoutes } from '@/modules/trash/trash.routes';
 import { platformAdminRoutes } from '@/modules/platform-admin/platform-admin.routes';
 import { notifyHistoryRoutes } from '@/modules/notify-history/notify-history.routes';
 import { approvalsRoutes } from '@/modules/approvals/approvals.routes';
+import { workflowRoutes } from '@/modules/approval-workflows/workflow.routes';
 import { companiesRoutes } from '@/modules/companies/companies.routes';
 import { obligationsRoutes } from '@/modules/obligations/obligations.routes';
 import { paymentsRoutes } from '@/modules/payments/payments.routes';
@@ -24,6 +25,7 @@ import { reportsRoutes } from '@/modules/reports/reports.routes';
 import { remindersRoutes } from '@/modules/reminders/reminders.routes';
 import { projectsRoutes } from '@/modules/projects/projects.routes';
 import { geoRoutes } from '@/modules/geo/geo.routes';
+import { branchRoutes } from '@/modules/branches/branch.routes';
 
 
 export const API_CATEGORIES = [
@@ -241,12 +243,28 @@ export const API_RESOURCES: readonly ApiResource[] = [
     router: geoRoutes,
   },
   {
+    path: '/branches',
+    category: 'organization',
+    label: 'Branches',
+    description: 'ສາຂາ: the department offices and their heads — a picker for everyone, edits for the administrator.',
+    auth: true,
+    router: branchRoutes,
+  },
+  {
     path: '/approvals',
     category: 'inspection',
     label: 'Approvals',
     description: 'The shared approval queue (proposer → reviewer → approver).',
     auth: true,
     router: approvalsRoutes,
+  },
+  {
+    path: '/approval-workflows',
+    category: 'inspection',
+    label: 'Approval workflows',
+    description: 'ຂັ້ນຕອນອະນຸມັດ: versioned stages per request type — read by everyone, edited and published by the administrator.',
+    auth: true,
+    router: workflowRoutes,
   },
   // BEFORE '/platform', and the order is load-bearing: mounting is prefix matching, so with
   // platformAdminRoutes first every request here would walk into that router, re-run

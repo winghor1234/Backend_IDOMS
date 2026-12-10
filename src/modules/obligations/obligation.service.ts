@@ -6,12 +6,16 @@ import { formatDocumentNo, nextDocumentNo } from '@/common/sequence/document-num
 import { paginate, type Paginated } from '@/common/utils/pagination';
 import { isoDate, parseDate, todayUtc } from '@/common/utils/date-only';
 import { actorNames } from '@/common/people/actor-name.repository';
+import { fileRefs } from '@/common/files/file-ref.repository';
+import { OBLIGATION_STATUS_LO, SECTOR_LO } from '@/common/locale/lao-labels';
+import type { XlsxExport } from '@/common/utils/xlsx';
 import { withTransaction } from '@/infra/prisma';
 import { approvalService, type ApprovalService, type Decision } from '@/modules/approvals/approval.service';
 import {
   type ObligationDetailRow,
   type ObligationListRow,
   type ObligationRepository,
+  type ObligationWhere,
   obligationRepository,
 } from '@/modules/obligations/obligation.repository';
 import {
@@ -32,7 +36,9 @@ import {
 } from '@/modules/obligations/obligation.rules';
 import type {
   CreateObligationInput,
+  ExportObligationsQuery,
   ObjectionInput,
+  ObligationFilters,
   ListObligationsQuery,
   UpdateObligationInput,
 } from '@/modules/obligations/obligation.schema';
@@ -40,11 +46,41 @@ import type {
   ObligationDetailView,
   ObligationListItem,
   ObligationStats,
+  ObligationSummary,
   ObligationTypeView,
 } from '@/modules/obligations/obligation.types';
 
 const ENTITY = 'obligation';
+const EXPORT_LIMIT = 5000;
 
+/** The list filters as the repository reads them (one status, a stage, or the chase list). */
+function whereFrom(f: ObligationFilters): ObligationWhere {
+  const statuses =
+    f.status !== undefined
+      ? [f.status]
+      : f.stage !== undefined
+        ? STAGE_STATUSES[f.stage]
+        : f.track
+          ? TRACKED
+          : undefined;
+  return {
+    q: f.q,
+    statuses,
+    project_id: f.project_id,
+    province: f.province,
+    sector: f.sector,
+    obligation_type_id: f.obligation_type_id,
+    dueFrom: f.due_from ? parseDate(f.due_from) : undefined,
+    dueTo: f.due_to ? parseDate(f.due_to) : undefined,
+    ...(f.overdue ? { overdueBefore: todayUtc(), openStatuses: OPEN } : {}),
+  };
+}
+
+
+/** A ຫຼັກຖານ row: an uploaded file attached to an obligation. */
+export function evidence(organizationId: bigint, obligationId: bigint, fileId: bigint, userId: bigint, title?: string) {
+  return { organization_id: organizationId, obligation_id: obligationId, kind: 'EVIDENCE', title: title ?? null, file_id: fileId, created_by: userId };
+}
 
 function toListItem(o: ObligationListRow): ObligationListItem {
   const { company, ...project } = o.project;
@@ -82,25 +118,75 @@ export class ObligationService {
   ) {}
 
   async list(organizationId: bigint, query: ListObligationsQuery): Promise<Paginated<ObligationListItem>> {
-    const statuses =
-      query.status !== undefined
-        ? [query.status]
-        : query.stage !== undefined
-          ? STAGE_STATUSES[query.stage]
-          : query.track
-            ? TRACKED
-            : undefined;
     const [rows, total] = await this.repo.list(organizationId, {
-      q: query.q,
-      statuses,
-      project_id: query.project_id,
-      ...(query.overdue ? { overdueBefore: todayUtc(), openStatuses: OPEN } : {}),
+      ...whereFrom(query),
       sort: query.sort,
       order: query.order,
       limit: query.limit,
       offset: query.offset,
     });
     return paginate(rows.map(toListItem), total, query);
+  }
+
+  /** The list page's figures: count per stage tab, the found total, what is still owed. */
+  async summary(organizationId: bigint, f: ObligationFilters): Promise<ObligationSummary> {
+    const [{ byStatus, found }, outstanding] = await Promise.all([
+      this.repo.summary(organizationId, whereFrom(f), whereFrom({ ...f, stage: undefined })),
+      this.repo.balanceOf(organizationId, OPEN),
+    ]);
+    const by_stage = STAGE_STATUSES.map(() => 0);
+    for (const r of byStatus) {
+      const stage = stageOf(r.status);
+      if (stage !== null) by_stage[stage]! += r._count._all;
+    }
+    return {
+      by_stage,
+      count: found._count._all,
+      amount: (found._sum.amount ?? 0n).toString(),
+      outstanding: outstanding.toString(),
+    };
+  }
+
+  /** "ສົ່ງອອກ" — the filtered list (or the ticked rows) as an Excel file with Lao headers. */
+  async exportXlsx(organizationId: bigint, q: ExportObligationsQuery): Promise<XlsxExport> {
+    const [rows] = await this.repo.list(organizationId, {
+      ...whereFrom(q),
+      ids: q.ids,
+      sort: q.sort,
+      order: q.order,
+      limit: EXPORT_LIMIT,
+      offset: 0,
+    });
+    return {
+      filename: `obligations-${isoDate(new Date())}.xlsx`,
+      sheets: [
+        {
+          name: 'ພັນທະ',
+          headers: ['ເລກພັນທະ', 'ໜ່ວຍທຸລະກິດ', 'TIN', 'ຂະແໜງການ', 'ແຂວງ', 'ປະເພດ', 'ງວດ', 'ຄົບກຳນົດ', 'ສະຖານະ', 'ຍອດ (₭)', 'ຊຳລະແລ້ວ (₭)', 'ຍັງຄ້າງ (₭)'],
+          rows: rows.map((o) => [
+            o.code,
+            o.project.company.name,
+            o.project.company.tin,
+            SECTOR_LO[o.project.sector] ?? o.project.sector,
+            o.project.province,
+            o.obligation_type.name,
+            `${isoDate(o.period_start)} – ${isoDate(o.period_end)}`,
+            isoDate(o.due_date),
+            OBLIGATION_STATUS_LO[o.status] ?? o.status,
+            o.amount,
+            o.paid_total,
+            o.balance,
+          ]),
+        },
+      ],
+    };
+  }
+
+  /** ຍອດຄ້າງ of each project (keyed by project id): what its open obligations still owe. */
+  async owedByProject(organizationId: bigint, projectIds: readonly bigint[]): Promise<Map<string, bigint>> {
+    if (!projectIds.length) return new Map();
+    const rows = await this.repo.balanceByProject(organizationId, projectIds, OPEN);
+    return new Map(rows.map((r) => [r.project_id.toString(), r._sum.balance ?? 0n]));
   }
 
   /** Dashboard figures: count + balance per status and per stage, open total, overdue slice. */
@@ -138,9 +224,10 @@ export class ObligationService {
   }
 
   private async toDetail(organizationId: bigint, o: ObligationDetailRow): Promise<ObligationDetailView> {
-    const [who, approvals] = await Promise.all([
+    const [who, approvals, fileMeta] = await Promise.all([
       actorNames.lookup(o.history.map((h) => h.actor_id)),
       this.approvals.historyForEntity(organizationId, ENTITY, o.id),
+      fileRefs.metaOf(organizationId, o.documents.map((d) => d.file_id)),
     ]);
     return {
       ...toListItem(o),
@@ -194,6 +281,14 @@ export class ObligationService {
       certificate: o.certificates[0] ?? null,
       approval: approvals.find((a) => a.status === 'PENDING') ?? null,
       approval_history: approvals,
+      documents: o.documents.map((d) => ({
+        id: d.id,
+        kind: d.kind,
+        title: d.title,
+        file_id: d.file_id,
+        ...fileMeta(d.file_id),
+        created_at: d.created_at.toISOString(),
+      })),
     };
   }
 
@@ -208,6 +303,8 @@ export class ObligationService {
     const project = await this.repo.findProject(organizationId, input.project_id);
     if (!project) throw new NotFoundError('Project not found');
     if (project.status !== 'ACTIVE') throw new ConflictError('Obligations can only be created for an approved project');
+    const fileIds = input.file_ids ?? [];
+    if (!(await fileRefs.allExist(organizationId, fileIds))) throw new BadRequestError('File not found — upload it first');
 
     // Defaults come from registration sections 5 + 7: the schedule's type (= its cycle) and the
     // monthly amount × the months in that cycle, for the cycle today falls in.
@@ -243,6 +340,7 @@ export class ObligationService {
         updated_by: userId,
       });
       await repo.addHistory({ obligation_id: o.id, from_status: null, to_status: 'DRAFT', action: 'CREATE', actor_id: userId });
+      if (fileIds.length) await repo.addDocuments(fileIds.map((file_id) => evidence(organizationId, o.id, file_id, userId)));
       return o.id;
     });
     const view = await this.get(organizationId, id);
@@ -343,6 +441,7 @@ export class ObligationService {
     const o = await this.load(organizationId, id);
     if (!SUBMITTABLE.includes(o.status)) throw new ConflictError(`An obligation in status ${o.status} cannot be submitted`);
     if (o.amount <= 0n) throw new BadRequestError('Set the amount before submitting');
+    if (!o.documents.length) throw new BadRequestError('Attach at least one evidence file before submitting');
     await withTransaction(async (tx) => {
       await this.approvals.start(tx, {
         organizationId,
@@ -357,9 +456,22 @@ export class ObligationService {
     return this.get(organizationId, id);
   }
 
+  /** "ດຶງກັບມາແກ້ໄຂ" — take a REVIEW back to DRAFT before anyone decides; the request is cancelled. */
+  async withdraw(organizationId: bigint, userId: bigint, id: bigint, note: string): Promise<ObligationDetailView> {
+    const o = await this.load(organizationId, id);
+    if (o.status !== 'REVIEW') throw new ConflictError('Only an obligation waiting for review can be taken back');
+    await withTransaction(async (tx) => {
+      await this.approvals.withdraw(tx, organizationId, ENTITY, id);
+      await this.move(this.repo.withDb(tx), o, 'DRAFT', 'WITHDRAW', userId, {}, note);
+    });
+    this.audit(o, 'DRAFT');
+    return this.get(organizationId, id);
+  }
+
   /**
    * Reviewer / approver, for whichever request is open on the obligation:
-   *  - OBLIGATION_ISSUE (status REVIEW): the last approval issues the notice; a return reopens it.
+   *  - OBLIGATION_ISSUE (status REVIEW): the last approval issues the notice; a return reopens it;
+ *    a rejection cancels it.
    *  - ESCALATION (status COLLECTING): the last approval moves it to ESCALATED; a return leaves
    *    it COLLECTING.
    */
@@ -381,6 +493,10 @@ export class ObligationService {
       if (outcome === 'RETURNED') {
         await this.move(repo, o, 'RETURNED', 'RETURN', actor.id, {}, comment);
         return 'RETURNED' as const;
+      }
+      if (outcome === 'REJECTED') {
+        await this.move(repo, o, 'CANCELLED', 'REJECT', actor.id, { cancelled_reason: comment ?? null }, comment);
+        return 'CANCELLED' as const;
       }
       return null;
     });
@@ -414,6 +530,7 @@ export class ObligationService {
         return true;
       }
       if (outcome === 'RETURNED') await this.keepStatus(repo, o, 'ESCALATION_RETURNED', actor.id, comment);
+      if (outcome === 'REJECTED') await this.keepStatus(repo, o, 'ESCALATION_REJECTED', actor.id, comment);
       return false;
     });
     if (escalated) this.audit(o, 'ESCALATED');
@@ -479,7 +596,8 @@ export class ObligationService {
       const repo = this.repo.withDb(tx);
       const req = await repo.findPendingObjection(o.id);
       const now = new Date();
-      if (outcome === 'RETURNED') {
+      // An objection cannot be corrected and resubmitted: sending back rejects it too.
+      if (outcome === 'RETURNED' || outcome === 'REJECTED') {
         const back = o.previous_status ?? 'COLLECTING';
         if (req) await repo.updateObjection(req.id, { status: 'REJECTED', decided_by: actor.id, decided_at: now, decision_note: comment ?? null });
         await this.move(repo, o, back, 'OBJECTION_REJECTED', actor.id, { previous_status: null }, comment);

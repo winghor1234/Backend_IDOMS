@@ -12,6 +12,7 @@ import { seedSatellites } from './satellites';
 import { seedInspection } from './inspection';
 import { seedObligations } from './obligations';
 import { linkPlaceIds, seedGeoAreas } from '../shared/geo-areas';
+import { seedBranches } from './branches';
 import { logImageSummary, resetImageStats } from './images';
 
 /**
@@ -122,6 +123,8 @@ async function main(): Promise<void> {
     await seedInspection(prisma, demoOrg.orgId, actors);
     await seedObligations(prisma, demoOrg.orgId, actors);
     console.log(`  ✓ ${await seedGeoAreas(prisma, demoOrg.orgId)} geo areas, ${await linkPlaceIds(prisma, demoOrg.orgId)} places linked`);
+    const branches = await seedBranches(prisma, demoOrg.orgId);
+    console.log(`  ✓ ${branches.branches} branches, ${branches.linked} companies / staff linked`);
   }
 
 

@@ -34,6 +34,7 @@ import type { AcceptedInvite, RequestMeta } from '@/modules/auth/auth.types';
 import { generateUniqueBarcode } from '@/common/barcode/barcode-generate';
 import { isUniqueViolation, resolveTrashedConflict } from '@/common/errors/trashed-conflict';
 import { roleService } from '@/modules/roles/role.service';
+import { branchService } from '@/modules/branches/branch.service';
 import { meService } from '@/modules/me/me.service';
 import type { SessionListView } from '@/modules/me/me.types';
 import { identityRaceError, planAccountProvisioning } from '@/modules/users/account-provisioning';
@@ -125,6 +126,7 @@ function toView(m: MemberWithDetails, canManageCredentials = false): MemberView 
     staff_title: m.staff_title,
     staff_note: m.staff_note,
     unit: m.unit,
+    branch: m.branch,
     status_reason: m.status_reason,
     barcode: m.barcode,
     has_badge: m.badge_token != null,
@@ -268,6 +270,7 @@ export class UsersService {
       q: params.search ?? params.q,
       status: params.status,
       role_id: params.role_id,
+      branch_id: params.branch_id,
       attention: params.attention,
     });
     // One cache for the whole page — see resolveAvatarUrl.
@@ -347,6 +350,7 @@ export class UsersService {
     sendEmail = true,
   ): Promise<InviteIssued> {
     await this.validateAssignment(organizationId, input.role_id);
+    await branchService.assertAssignable(organizationId, input.branch_id);
 
     // Canonical already when it came through `inviteUserSchema`; the Excel import builds its
     // own input, so normalize again (idempotent).
@@ -431,6 +435,7 @@ export class UsersService {
           staff_title: input.staff_title ?? null,
           staff_note: input.staff_note ?? null,
           unit: input.unit ?? null,
+          branch_id: input.branch_id ?? null,
           barcode,
           invited_by_id: invitedById,
           invitation_token_hash: invite?.hash ?? null,
@@ -603,6 +608,10 @@ export class UsersService {
       staff_note: input.staff_note ?? null,
     };
     if (input.unit !== undefined) scalars.unit = input.unit;
+    if (input.branch_id !== undefined) {
+      await branchService.assertAssignable(organizationId, input.branch_id, member.branch_id);
+      scalars.branch_id = input.branch_id;
+    }
     // Shape/permission already cleared by `requireBarcodeWrite` on the route; here it is only
     // ever a pass-through of an already-validated value, same split as every other module.
     if (input.barcode !== undefined) scalars.barcode = (input.barcode ?? '').trim() || null;

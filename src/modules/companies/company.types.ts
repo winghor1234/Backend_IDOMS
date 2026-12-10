@@ -34,6 +34,8 @@ export interface CompanyView {
   phone: string | null;
   email: string | null;
   note: string | null;
+  /** ສາຂາຮັບຜິດຊອບ */
+  branch: { id: bigint; name: string } | null;
   created_at: string;
   updated_at: string;
   primary_contact: CompanyContactView | null;

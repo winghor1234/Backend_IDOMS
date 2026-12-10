@@ -1,4 +1,5 @@
 import { isoDate, parseDate } from '@/common/utils/date-only';
+import { OBLIGATION_STATUS_LO, SECTOR_LO } from '@/common/locale/lao-labels';
 import type { XlsxExport } from '@/common/utils/xlsx';
 import { type ReportRepository, type ReportRow, reportRepository } from '@/modules/reports/report.repository';
 import {
@@ -21,22 +22,6 @@ type GroupBy = 'sector' | 'province';
 const keyOf = (r: ReportRow, by: GroupBy): string => (by === 'sector' ? r.project.sector : r.project.province || NO_KEY);
 const otherOf = (r: ReportRow, by: GroupBy): string => (by === 'sector' ? r.project.province || NO_KEY : r.project.sector);
 
-/** Lao labels for the Excel file (the screen translates codes itself). */
-const SECTOR_LO: Record<string, string> = {
-  ENERGY: 'ພະລັງງານ',
-  MINING: 'ບໍ່ແຮ່',
-  FACTORY: 'ໂຮງງານ',
-  AGRICULTURE: 'ກະສິກຳ',
-  OTHER: 'ອື່ນໆ',
-};
-const STATUS_LO: Record<string, string> = {
-  NOTIFIED: 'ແຈ້ງແລ້ວ',
-  COLLECTING: 'ກຳລັງທວງ',
-  ESCALATED: 'ທວງຂັ້ນສູງ',
-  OBJECTION: 'ຄັດຄ້ານ / ຂໍຜ່ອນຜັນ',
-  VERIFYING: 'ລໍຖ້າຢືນຢັນເງິນ',
-  CLOSED: 'ປິດແລ້ວ',
-};
 const label = (by: GroupBy, key: string): string =>
   key === NO_KEY ? 'ບໍ່ລະບຸ' : by === 'sector' ? (SECTOR_LO[key] ?? key) : key;
 
@@ -213,7 +198,7 @@ export class ReportService {
               r.project.company.tin,
               r.code,
               r.obligation_type.name,
-              STATUS_LO[r.status] ?? r.status,
+              OBLIGATION_STATUS_LO[r.status] ?? r.status,
               isoDate(r.due_date),
               n(s.total),
               n(s.paid),

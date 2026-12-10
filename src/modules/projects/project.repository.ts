@@ -1,4 +1,5 @@
 import type { Prisma, ProjectStatus } from '@/generated/prisma/client';
+import { AUDIT_ENTITY } from '@/common/audit';
 import { BaseRepository } from '@/infra/prisma';
 import { orderByOf, type SortOrder } from '@/common/utils/sorting';
 import type { PROJECT_SORT_FIELDS } from './project.schema';
@@ -34,10 +35,11 @@ const SORT_COLUMNS: Record<ProjectSortField, (o: SortOrder) => Prisma.ProjectOrd
 
 export interface ProjectListFilter {
   q?: string;
-  status?: ProjectStatus;
+  status?: ProjectStatus[];
   sector?: Prisma.ProjectWhereInput['sector'];
   province?: string;
   company_id?: bigint;
+  ids?: bigint[];
   expiresBefore?: Date;
   createdBy?: bigint;
   sort: ProjectSortField;
@@ -52,7 +54,8 @@ export class ProjectRepository extends BaseRepository {
     const where: Prisma.ProjectWhereInput = {
       organization_id: organizationId,
       ...this.notDeleted,
-      ...(f.status ? { status: f.status } : {}),
+      ...(f.ids ? { id: { in: f.ids } } : {}),
+      ...(f.status ? { status: { in: f.status } } : {}),
       ...(f.sector ? { sector: f.sector } : {}),
       ...(f.province ? { province: f.province } : {}),
       ...(f.company_id ? { company_id: f.company_id } : {}),
@@ -81,6 +84,43 @@ export class ProjectRepository extends BaseRepository {
       }),
       this.db.project.count({ where }),
     ]);
+  }
+
+  /** Tab counts of the list: by status, plus business licenses expiring before the date. */
+  async summary(organizationId: bigint, expiresBefore: Date) {
+    const base = { organization_id: organizationId, ...this.notDeleted };
+    const [byStatus, expiring] = await Promise.all([
+      this.db.project.groupBy({ by: ['status'], where: base, _count: { _all: true } }),
+      this.db.project.count({
+        where: { ...base, licenses: { some: { deleted_at: null, type: 'BUSINESS_LICENSE', expiry_date: { lte: expiresBefore } } } },
+      }),
+    ]);
+    return { byStatus: byStatus.map((r) => ({ status: r.status, count: r._count._all })), expiring };
+  }
+
+  /** Audited changes of the project and of its company, newest first. */
+  history(organizationId: bigint, projectId: bigint, companyId: bigint, limit = 100) {
+    return this.db.auditLog.findMany({
+      where: {
+        organization_id: organizationId,
+        OR: [
+          { entity_type: AUDIT_ENTITY.PROJECT, entity_id: projectId.toString() },
+          { entity_type: AUDIT_ENTITY.COMPANY, entity_id: companyId.toString() },
+        ],
+      },
+      orderBy: { created_at: 'desc' },
+      take: limit,
+      select: {
+        id: true,
+        entity_type: true,
+        action: true,
+        summary_key: true,
+        summary_params: true,
+        changes: true,
+        actor_name: true,
+        created_at: true,
+      },
+    });
   }
 
   findInOrg(organizationId: bigint, id: bigint) {
@@ -147,18 +187,6 @@ export class ProjectRepository extends BaseRepository {
       select: { id: true, code: true, frequency: true },
     });
     return types.find((t) => t.frequency === frequency) ?? types[0] ?? null;
-  }
-
-  filesByIds(organizationId: bigint, ids: bigint[]) {
-    if (!ids.length) return Promise.resolve([]);
-    return this.db.file.findMany({
-      where: { organization_id: organizationId, id: { in: ids } },
-      select: { id: true, filename: true, content_type: true, size_bytes: true, deleted_at: true },
-    });
-  }
-
-  findFile(organizationId: bigint, id: bigint) {
-    return this.db.file.findFirst({ where: { id, organization_id: organizationId, deleted_at: null }, select: { id: true } });
   }
 }
 

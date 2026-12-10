@@ -1,15 +1,53 @@
 import type { ApprovalType, Prisma, RequestStatus } from '@/generated/prisma/client';
 import { BaseRepository } from '@/infra/prisma';
-import type { StepRule } from '@/modules/approvals/approval.rules';
+import type { NewStep } from '@/modules/approvals/approval.steps';
 
-const withSteps = { steps: { orderBy: { step_no: 'asc' } } } as const;
+/** Steps in order, each with the rules of the workflow stage it came from (null = built-in chain). */
+const withSteps = {
+  steps: {
+    orderBy: { step_no: 'asc' },
+    include: {
+      stage: {
+        select: { sla_days: true, allow_return: true, require_comment: true, assignees: { select: { user_id: true } } },
+      },
+    },
+  },
+} satisfies Prisma.ApprovalRequestInclude;
+
+export type RequestWithSteps = Prisma.ApprovalRequestGetPayload<{ include: typeof withSteps }>;
+export type StepWithStage = RequestWithSteps['steps'][number];
+
+/** What the queue shows about the record behind a request. */
+export interface EntityLabel {
+  title: string;
+  ref: string;
+  code: string;
+  company: string;
+  subject: string;
+  amount: bigint | null;
+  balance: bigint | null;
+}
 
 export class ApprovalRepository extends BaseRepository {
   rulesFor(organizationId: bigint, type: ApprovalType) {
     return this.db.approvalRule.findMany({
       where: { organization_id: organizationId, type },
       orderBy: { step_no: 'asc' },
-      select: { step_no: true, role: true, department: true },
+      select: { step_no: true, role: true, department: true, sla_days: true },
+    });
+  }
+
+  /** The version new requests of a type follow, with its stages in order. */
+  publishedWorkflow(organizationId: bigint, type: ApprovalType) {
+    return this.db.approvalWorkflow.findFirst({
+      where: { organization_id: organizationId, type, status: 'PUBLISHED' },
+      select: {
+        id: true,
+        stages: {
+          orderBy: { position: 'asc' },
+          select: { id: true, name: true, kind: true, sla_days: true, assignees: { select: { user_id: true } } },
+        },
+      },
     });
   }
 
@@ -38,7 +76,8 @@ export class ApprovalRepository extends BaseRepository {
     entityType: string;
     entityId: bigint;
     submittedBy: bigint;
-    steps: StepRule[];
+    workflowId: bigint | null;
+    steps: NewStep[];
     now: Date;
   }) {
     return this.db.approvalRequest.create({
@@ -49,12 +88,18 @@ export class ApprovalRepository extends BaseRepository {
         entity_id: input.entityId,
         submitted_by: input.submittedBy,
         submitted_at: input.now,
+        workflow_id: input.workflowId,
         current_step: 2,
         steps: {
           create: input.steps.map((s) => ({
             step_no: s.step_no,
             role: s.role,
             department: s.department,
+            stage_id: s.stage_id ?? null,
+            name: s.name ?? null,
+            kind: s.kind ?? null,
+            sla_days: s.sla_days ?? null,
+            due_at: s.due_at ?? null,
             // Step 1 (PROPOSER) is the submission itself.
             ...(s.step_no === 1
               ? { decision: 'APPROVED' as const, actor_id: input.submittedBy, decided_at: input.now }
@@ -70,6 +115,14 @@ export class ApprovalRepository extends BaseRepository {
     return this.db.approvalStep.update({
       where: { request_id_step_no: { request_id: requestId, step_no: stepNo } },
       data: { decision: data.decision, actor_id: data.actorId, comment: data.comment, decided_at: data.now },
+    });
+  }
+
+  /** Start the SLA clock of a step that has just opened. */
+  setDue(requestId: bigint, stepNo: number, dueAt: Date) {
+    return this.db.approvalStep.update({
+      where: { request_id_step_no: { request_id: requestId, step_no: stepNo } },
+      data: { due_at: dueAt },
     });
   }
 
@@ -95,16 +148,40 @@ export class ApprovalRepository extends BaseRepository {
     ]);
   }
 
+  /** Every request still waiting, oldest first (an org has tens, not thousands). */
+  countPending(organizationId: bigint, type: ApprovalType) {
+    return this.db.approvalRequest.count({ where: { organization_id: organizationId, type, status: 'PENDING' } });
+  }
+
+  pending(organizationId: bigint, limit = 500) {
+    return this.db.approvalRequest.findMany({
+      where: { organization_id: organizationId, status: 'PENDING' },
+      orderBy: { submitted_at: 'asc' },
+      take: limit,
+      include: withSteps,
+    });
+  }
+
   /** Display labels for the queue. One query per entity type present on the page. */
   async labelsFor(organizationId: bigint, refs: Array<{ entity_type: string; entity_id: bigint }>) {
-    const labels = new Map<string, { title: string; ref: string }>();
+    const labels = new Map<string, EntityLabel>();
     const projectIds = refs.filter((r) => r.entity_type === 'project').map((r) => r.entity_id);
     if (projectIds.length) {
       const rows = await this.db.project.findMany({
         where: { organization_id: organizationId, id: { in: projectIds } },
         select: { id: true, code: true, name: true, company: { select: { name: true } } },
       });
-      for (const p of rows) labels.set(`project:${p.id}`, { title: p.company.name, ref: `${p.code} · ${p.name}` });
+      for (const p of rows) {
+        labels.set(`project:${p.id}`, {
+          title: p.company.name,
+          ref: `${p.code} · ${p.name}`,
+          code: p.code,
+          company: p.company.name,
+          subject: p.name,
+          amount: null,
+          balance: null,
+        });
+      }
     }
     const obligationIds = refs.filter((r) => r.entity_type === 'obligation').map((r) => r.entity_id);
     if (obligationIds.length) {
@@ -113,17 +190,26 @@ export class ApprovalRepository extends BaseRepository {
         select: {
           id: true,
           code: true,
+          amount: true,
+          balance: true,
           obligation_type: { select: { name: true } },
           project: { select: { company: { select: { name: true } } } },
         },
       });
       for (const o of rows) {
-        labels.set(`obligation:${o.id}`, { title: o.project.company.name, ref: `${o.code} · ${o.obligation_type.name}` });
+        labels.set(`obligation:${o.id}`, {
+          title: o.project.company.name,
+          ref: `${o.code} · ${o.obligation_type.name}`,
+          code: o.code,
+          company: o.project.company.name,
+          subject: o.obligation_type.name,
+          amount: o.amount,
+          balance: o.balance,
+        });
       }
     }
     return labels;
   }
-
 }
 
 export const approvalRepository = new ApprovalRepository();

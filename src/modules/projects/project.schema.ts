@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { zIdCsv } from '@/common/validation/id-list';
 import { zId, zIdOptional } from '@/common/validation/id-schema';
 import { paginationQuery } from '@/common/utils/pagination';
 import { sortQuery } from '@/common/utils/sorting';
@@ -30,7 +31,12 @@ const queryBool = z.union([z.literal('true'), z.literal('false')]).transform((v)
 
 export const listProjectsQuery = paginationQuery.extend({
   q: z.string().trim().min(1).max(120).optional(),
-  status: z.enum(PROJECT_STATUSES).optional(),
+  /** One status or several, comma-separated (the 'draft' tab = DRAFT,RETURNED). */
+  status: z
+    .string()
+    .transform((s) => s.split(','))
+    .pipe(z.array(z.enum(PROJECT_STATUSES)).min(1))
+    .optional(),
   sector: z.enum(SECTORS).optional(),
   province: z.string().trim().max(80).optional(),
   company_id: zIdOptional(),
@@ -39,6 +45,18 @@ export const listProjectsQuery = paginationQuery.extend({
   mine: queryBool.optional(),
   ...sortQuery(PROJECT_SORT_FIELDS, 'updated_at'),
 });
+
+/** "ສົ່ງອອກ" — the list's filters, every row (or only the ticked `ids`, comma-separated). */
+export const exportProjectsQuery = listProjectsQuery.omit({ limit: true, offset: true }).extend({
+  ids: zIdCsv().optional(),
+});
+
+/** "ປິດໃຊ້ງານ" needs a reason. */
+/** Approval decisions: an approval comment is optional, a return / rejection needs a reason. */
+export const decisionSchema = z.object({ comment: z.string().trim().max(1000).optional() });
+export const reasonSchema = z.object({ comment: z.string().trim().min(1, 'A reason is required').max(1000) });
+
+export const suspendSchema = z.object({ reason: z.string().trim().min(1, 'A reason is required').max(1000) });
 
 export const projectIdParam = z.object({ id: zId() });
 export const projectDocumentParam = z.object({ id: zId(), docId: zId() });
@@ -124,22 +142,22 @@ export const PAY_METHODS = ['CASH', 'ONLINE'] as const;
 export const BANKS = ['BCEL', 'LDB', 'ST_BANK', 'JDB'] as const;
 
 /**
- * Sections 5 (obligation & reminders) and 7 (price & payment) — a partial update of the
- * project's registration schedule; each section sends only its own fields.
+ * Sections 5 (payment) and 6 (reminders) — a partial update of the project's registration
+ * schedule; each section sends only its own fields.
  */
 export const scheduleSchema = z
   .object({
-    // Section 5
+    // Section 5 — ພັນທະ ແລະການຊຳລະ
     frequency: z.enum(FREQUENCIES).optional(),
     calc_method: z.enum(CALC_METHODS).optional(),
     pay_channel: z.enum(PAY_CHANNELS).optional(),
-    notify_days: z.union([z.literal(30), z.literal(15), z.literal(7)]).optional(),
-    notify_channels: z.array(z.enum(NOTIFY_CHANNELS)).max(4).optional(),
-    // Section 7
     amount: z.coerce.number().int().min(0).max(1e15).optional(),
     plan_months: z.union([z.literal(1), z.literal(6), z.literal(12)]).optional(),
     pay_method: z.enum(PAY_METHODS).optional(),
     bank: z.enum(BANKS).nullable().optional(),
+    // Section 6 — ການແຈ້ງເຕືອນ
+    notify_days: z.union([z.literal(30), z.literal(15), z.literal(7)]).optional(),
+    notify_channels: z.array(z.enum(NOTIFY_CHANNELS)).max(4).optional(),
     // Pause / resume the automatic cycles
     auto_generate: z.boolean().optional(),
   })
@@ -147,6 +165,7 @@ export const scheduleSchema = z
 
 
 export type ListProjectsQuery = z.infer<typeof listProjectsQuery>;
+export type ExportProjectsQuery = z.infer<typeof exportProjectsQuery>;
 export type CreateProjectInput = z.infer<typeof createProjectSchema>;
 export type UpdateProjectInput = z.infer<typeof updateProjectSchema>;
 export type PutLicensesInput = z.infer<typeof putLicensesSchema>;

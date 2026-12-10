@@ -2,9 +2,9 @@ import { fullName, isInUse, movesUsedArea, placeChainError } from '@/modules/geo
 
 describe('isInUse', () => {
   it('is true when anything refers to the area, children included', () => {
-    expect(isInUse({ projects: 0, companies: 0, children: 0 })).toBe(false);
-    expect(isInUse({ projects: 0, companies: 0, children: 1 })).toBe(true);
-    expect(isInUse({ projects: 0, companies: 2, children: 0 })).toBe(true);
+    expect(isInUse({ projects: 0, companies: 0, branches: 0, children: 0 })).toBe(false);
+    expect(isInUse({ projects: 0, companies: 0, branches: 0, children: 1 })).toBe(true);
+    expect(isInUse({ projects: 0, companies: 2, branches: 0, children: 0 })).toBe(true);
   });
 });
 
@@ -17,8 +17,8 @@ describe('fullName', () => {
 
 describe('movesUsedArea — moving an area that projects / companies point at', () => {
   const current = { parent_id: 1n };
-  const used = { projects: 1, companies: 0, children: 0 };
-  const onlyChildren = { projects: 0, companies: 0, children: 5 };
+  const used = { projects: 1, companies: 0, branches: 0, children: 0 };
+  const onlyChildren = { projects: 0, companies: 0, branches: 0, children: 5 };
 
   it('blocks a new parent while in use', () => {
     expect(movesUsedArea(current, { parent_id: 2n }, used)).toBe(true);

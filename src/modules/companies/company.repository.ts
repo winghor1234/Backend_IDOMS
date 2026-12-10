@@ -8,13 +8,17 @@ const liveProjects = {
   select: { id: true, code: true, name: true, sector: true, status: true, province: true },
 } satisfies Prisma.Company$projectsArgs;
 
+const branchName = { select: { id: true, name: true } } satisfies Prisma.Company$branchArgs;
+
 export const companyInclude = {
   contacts: liveContacts,
+  branch: branchName,
   _count: { select: { projects: { where: { deleted_at: null } } } },
 } satisfies Prisma.CompanyInclude;
 
 export const companyDetailInclude = {
   contacts: liveContacts,
+  branch: branchName,
   projects: liveProjects,
   _count: { select: { projects: { where: { deleted_at: null } } } },
 } satisfies Prisma.CompanyInclude;

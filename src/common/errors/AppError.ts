@@ -256,9 +256,49 @@ export class GeoInUseError extends AppError {
   readonly code = 'geo_in_use';
   constructor(
     message: string,
-    details: { reason: 'delete' | 'locked'; field?: 'name_lo' | 'parent_id'; projects: number; companies: number; children: number },
+    details: {
+      reason: 'delete' | 'locked';
+      field?: 'name_lo' | 'parent_id';
+      projects: number;
+      companies: number;
+      branches: number;
+      children: number;
+    },
   ) {
     super(message, { details });
+  }
+}
+
+/** 409 — ສາຂາ: another branch already has this code. `details` name it for the form. */
+export class BranchConflictError extends AppError {
+  readonly statusCode = 409;
+  readonly code = 'branch_conflict';
+  constructor(message: string, details: { field: 'code'; existing_id: string; existing_name: string }) {
+    super(message, { details });
+  }
+}
+
+/**
+ * 409 — ສາຂາ: it is the main branch (`reason: 'main'`) or staff / companies belong to it
+ * (`reason: 'used'`), so it cannot be deleted. The counts say by whom.
+ */
+export class BranchInUseError extends AppError {
+  readonly statusCode = 409;
+  readonly code = 'branch_in_use';
+  constructor(message: string, details: { reason: 'main' | 'used'; members: number; companies: number }) {
+    super(message, { details });
+  }
+}
+
+/**
+ * 400 — publishing an approval workflow that is not complete. `details.problems` lists each
+ * stage (1-based `position`) and what is missing, so the editor can jump to it.
+ */
+export class WorkflowNotReadyError extends AppError {
+  readonly statusCode = 400;
+  readonly code = 'workflow_not_ready';
+  constructor(details: { problems: Array<{ position: number; problem: string }> }) {
+    super('Complete every stage before publishing', { details });
   }
 }
 

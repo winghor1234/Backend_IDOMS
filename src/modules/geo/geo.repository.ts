@@ -21,6 +21,7 @@ export interface GeoListFilter {
 export interface UsageCounts {
   projects: Map<string, number>;
   companies: Map<string, number>;
+  branches: Map<string, number>;
 }
 
 const toMap = (rows: Array<Record<string, unknown> & { _count: { _all: number } }>, column: string) =>
@@ -121,15 +122,17 @@ export class GeoRepository extends BaseRepository {
     return this.db.geoArea.delete({ where: { id } });
   }
 
-  /** Live projects and companies linked to the given areas (all of one level). */
+  /** Live projects, companies and branches linked to the given areas (all of one level). */
   async usage(organizationId: bigint, level: GeoLevel, ids: bigint[]): Promise<UsageCounts> {
     const column = PLACE_COLUMN[level];
     const where = { organization_id: organizationId, deleted_at: null, [column]: { in: ids } };
-    const [projects, companies] = await Promise.all([
+    const [projects, companies, branches] = await Promise.all([
       this.db.project.groupBy({ by: [column], where, _count: { _all: true } }),
       this.db.company.groupBy({ by: [column], where, _count: { _all: true } }),
+      // Branches are hard-deleted: no `deleted_at`.
+      this.db.branch.groupBy({ by: [column], where: { organization_id: organizationId, [column]: { in: ids } }, _count: { _all: true } }),
     ]);
-    return { projects: toMap(projects, column), companies: toMap(companies, column) };
+    return { projects: toMap(projects, column), companies: toMap(companies, column), branches: toMap(branches, column) };
   }
 
   /**
@@ -142,6 +145,7 @@ export class GeoRepository extends BaseRepository {
     const where = { organization_id: organizationId, [column]: id };
     await this.db.project.updateMany({ where, data: { [text]: nameLo } });
     await this.db.company.updateMany({ where, data: { [text]: nameLo } });
+    await this.db.branch.updateMany({ where, data: { [text]: nameLo } });
   }
 }
 

@@ -39,6 +39,8 @@ export const companyFieldsSchema = z.object({
   phone: optText(32),
   email: z.email().optional(),
   note: optText(1000),
+  /** ສາຂາຮັບຜິດຊອບ */
+  branch_id: zId().nullable().optional(),
 });
 
 export const updateCompanySchema = z
@@ -52,6 +54,7 @@ export const updateCompanySchema = z
     phone: nullText(32),
     email: z.email().nullable().optional(),
     note: nullText(1000),
+    branch_id: zId().nullable().optional(),
   })
   .refine((v) => Object.keys(v).length > 0, { message: 'At least one field must be provided' });
 

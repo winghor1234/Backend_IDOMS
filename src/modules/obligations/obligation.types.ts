@@ -52,6 +52,30 @@ export interface ObligationDetailView extends ObligationListItem {
   certificate: { id: bigint; code: string; status: string } | null;
   approval: ApprovalRequestView | null;
   approval_history: ApprovalRequestView[];
+  /** ຫຼັກຖານປະກອບ — at least one before it can be sent for review. */
+  documents: ObligationDocumentView[];
+}
+
+export interface ObligationDocumentView {
+  id: bigint;
+  kind: string;
+  title: string | null;
+  file_id: bigint;
+  filename: string | null;
+  content_type: string | null;
+  size_bytes: number | null;
+  created_at: string;
+}
+
+/** GET /obligations/summary — the list page's figures for the current filters. */
+export interface ObligationSummary {
+  /** Count per pipeline stage 0–5 (the tabs; the stage filter itself is ignored). */
+  by_stage: number[];
+  /** Rows the filters match, and their total amount. */
+  count: number;
+  amount: string;
+  /** What every open (notified … verifying) obligation still owes. */
+  outstanding: string;
 }
 
 export interface ObjectionView {

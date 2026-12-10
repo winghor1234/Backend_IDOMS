@@ -17,10 +17,12 @@ export const PLACE_COLUMN = {
 export interface GeoUsage {
   projects: number;
   companies: number;
+  /** ສາຂາ located in the area. */
+  branches: number;
   children: number;
 }
 
-export const isInUse = (u: GeoUsage): boolean => u.projects + u.companies + u.children > 0;
+export const isInUse = (u: GeoUsage): boolean => u.projects + u.companies + u.branches + u.children > 0;
 
 /** Address line, smallest first as in the design: "ຫັດສະດີ, ເມືອງ ຈັນທະບູລີ, ນະຄອນຫຼວງວຽງຈັນ". */
 export function fullName(path: readonly string[]): string {
@@ -40,7 +42,7 @@ export function movesUsedArea(
   edit: { parent_id?: bigint },
   usage: GeoUsage,
 ): boolean {
-  if (usage.projects + usage.companies === 0) return false;
+  if (usage.projects + usage.companies + usage.branches === 0) return false;
   return edit.parent_id !== undefined && edit.parent_id !== current.parent_id;
 }
 

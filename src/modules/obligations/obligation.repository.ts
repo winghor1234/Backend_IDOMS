@@ -1,4 +1,4 @@
-import type { ObligationStatus, Prisma } from '@/generated/prisma/client';
+import type { ObligationStatus, Prisma, Sector } from '@/generated/prisma/client';
 import { BaseRepository } from '@/infra/prisma';
 import { orderByOf, type SortOrder } from '@/common/utils/sorting';
 import type { OBLIGATION_SORT_FIELDS } from './obligation.schema';
@@ -11,6 +11,7 @@ const listInclude = {
 const detailInclude = {
   ...listInclude,
   history: { orderBy: { created_at: 'desc' } },
+  documents: { where: { deleted_at: null }, orderBy: { id: 'asc' } },
   objections: { orderBy: { id: 'desc' } },
   certificates: {
     where: { status: { not: 'REVOKED' } },
@@ -45,13 +46,23 @@ const detailInclude = {
 export type ObligationListRow = Prisma.ObligationGetPayload<{ include: typeof listInclude }>;
 export type ObligationDetailRow = Prisma.ObligationGetPayload<{ include: typeof detailInclude }>;
 
-export interface ObligationListFilter {
+/** Which obligations a list / summary / export covers. */
+export interface ObligationWhere {
   q?: string;
   statuses?: readonly ObligationStatus[];
   project_id?: bigint;
+  province?: string;
+  sector?: Sector;
+  obligation_type_id?: bigint;
+  dueFrom?: Date;
+  dueTo?: Date;
+  ids?: bigint[];
   /** Past due and still owing (`OPEN` statuses): due_date before `overdueBefore`. */
   overdueBefore?: Date;
   openStatuses?: readonly ObligationStatus[];
+}
+
+export interface ObligationListFilter extends ObligationWhere {
   sort?: ObligationSortField;
   order?: SortOrder;
   limit: number;
@@ -71,12 +82,19 @@ const SORT_COLUMNS: Record<ObligationSortField, (o: SortOrder) => Prisma.Obligat
 
 /** Obligation (+ status history) and the obligation-type catalogue. Soft-deleted rows are hidden. */
 export class ObligationRepository extends BaseRepository {
-  list(organizationId: bigint, f: ObligationListFilter) {
-    const where: Prisma.ObligationWhereInput = {
+  private whereOf(organizationId: bigint, f: ObligationWhere): Prisma.ObligationWhereInput {
+    const due = f.dueFrom || f.dueTo ? { ...(f.dueFrom ? { gte: f.dueFrom } : {}), ...(f.dueTo ? { lte: f.dueTo } : {}) } : undefined;
+    return {
       organization_id: organizationId,
       ...this.notDeleted,
+      ...(f.ids ? { id: { in: f.ids } } : {}),
       ...(f.statuses ? { status: { in: [...f.statuses] } } : {}),
       ...(f.project_id ? { project_id: f.project_id } : {}),
+      ...(f.obligation_type_id ? { obligation_type_id: f.obligation_type_id } : {}),
+      ...(f.province || f.sector
+        ? { project: { ...(f.province ? { province: f.province } : {}), ...(f.sector ? { sector: f.sector } : {}) } }
+        : {}),
+      ...(due ? { due_date: due } : {}),
       ...(f.overdueBefore
         ? { AND: [{ due_date: { lt: f.overdueBefore } }, { status: { in: [...(f.openStatuses ?? [])] } }] }
         : {}),
@@ -87,10 +105,15 @@ export class ObligationRepository extends BaseRepository {
               { project: { name: { contains: f.q, mode: 'insensitive' } } },
               { project: { code: { contains: f.q, mode: 'insensitive' } } },
               { project: { company: { name: { contains: f.q, mode: 'insensitive' } } } },
+              { project: { company: { tin: { contains: f.q } } } },
             ],
           }
         : {}),
     };
+  }
+
+  list(organizationId: bigint, f: ObligationListFilter) {
+    const where = this.whereOf(organizationId, f);
     return Promise.all([
       this.db.obligation.findMany({
         where,
@@ -101,6 +124,33 @@ export class ObligationRepository extends BaseRepository {
       }),
       this.db.obligation.count({ where }),
     ]);
+  }
+
+  /** Count per status (the stage tabs) and the amount of the rows `f` matches (the found total). */
+  async summary(organizationId: bigint, f: ObligationWhere, tabs: ObligationWhere) {
+    const [byStatus, found] = await Promise.all([
+      this.db.obligation.groupBy({ by: ['status'], where: this.whereOf(organizationId, tabs), _count: { _all: true } }),
+      this.db.obligation.aggregate({ where: this.whereOf(organizationId, f), _count: { _all: true }, _sum: { amount: true } }),
+    ]);
+    return { byStatus, found };
+  }
+
+  /** What every open obligation of the organization still owes. */
+  async balanceOf(organizationId: bigint, statuses: readonly ObligationStatus[]): Promise<bigint> {
+    const r = await this.db.obligation.aggregate({
+      where: { organization_id: organizationId, ...this.notDeleted, status: { in: [...statuses] } },
+      _sum: { balance: true },
+    });
+    return r._sum.balance ?? 0n;
+  }
+
+  /** Outstanding balance per project, over the given open statuses. */
+  balanceByProject(organizationId: bigint, projectIds: readonly bigint[], open: readonly ObligationStatus[]) {
+    return this.db.obligation.groupBy({
+      by: ['project_id'],
+      where: { organization_id: organizationId, project_id: { in: [...projectIds] }, status: { in: [...open] }, deleted_at: null },
+      _sum: { balance: true },
+    });
   }
 
   findInOrg(organizationId: bigint, id: bigint) {
@@ -116,6 +166,18 @@ export class ObligationRepository extends BaseRepository {
 
   update(id: bigint, data: Prisma.ObligationUncheckedUpdateInput) {
     return this.db.obligation.update({ where: { id }, data: { ...data, version: { increment: 1 } } });
+  }
+
+  addDocuments(rows: Prisma.ObligationDocumentCreateManyInput[]) {
+    return this.db.obligationDocument.createMany({ data: rows });
+  }
+
+  findDocument(obligationId: bigint, docId: bigint) {
+    return this.db.obligationDocument.findFirst({ where: { id: docId, obligation_id: obligationId, deleted_at: null } });
+  }
+
+  removeDocument(docId: bigint) {
+    return this.db.obligationDocument.update({ where: { id: docId }, data: { deleted_at: new Date() } });
   }
 
   createObjection(data: Prisma.ObjectionUncheckedCreateInput) {

@@ -3,7 +3,13 @@ import { orgOf, userOf, queryOf } from '@/common/http/auth-context';
 import { permissionCodesOf } from '@/access';
 import { idOf } from '@/common/http/params';
 import { obligationService } from '@/modules/obligations/obligation.service';
-import type { ListObligationsQuery } from '@/modules/obligations/obligation.schema';
+import { sendXlsx } from '@/common/utils/xlsx';
+import { obligationDocumentService } from '@/modules/obligations/obligation-document.service';
+import type {
+  ExportObligationsQuery,
+  ListObligationsQuery,
+  ObligationFilters,
+} from '@/modules/obligations/obligation.schema';
 import { paymentService } from '@/modules/payments/payment.service';
 
 const actorOf = async (req: Request) => ({ id: userOf(req), permissions: await permissionCodesOf(req) });
@@ -12,6 +18,31 @@ export const obligationsController = {
   /** GET /obligations */
   async list(req: Request, res: Response): Promise<void> {
     res.json(await obligationService.list(orgOf(req), queryOf<ListObligationsQuery>(req)));
+  },
+
+  /** GET /obligations/summary — stage-tab counts and the found total for the list's filters. */
+  async summary(req: Request, res: Response): Promise<void> {
+    res.json(await obligationService.summary(orgOf(req), queryOf<ObligationFilters>(req)));
+  },
+
+  /** GET /obligations/export.xlsx */
+  async exportXlsx(req: Request, res: Response): Promise<void> {
+    await sendXlsx(res, await obligationService.exportXlsx(orgOf(req), queryOf<ExportObligationsQuery>(req)));
+  },
+
+  /** POST /obligations/:id/withdraw — take a request under review back to draft (reason required). */
+  async withdraw(req: Request, res: Response): Promise<void> {
+    res.json(await obligationService.withdraw(orgOf(req), userOf(req), idOf(req, 'id'), req.body.reason));
+  },
+
+  /** POST /obligations/:id/documents — attach an uploaded evidence file. */
+  async addDocument(req: Request, res: Response): Promise<void> {
+    res.status(201).json(await obligationDocumentService.add(orgOf(req), userOf(req), idOf(req, 'id'), req.body));
+  },
+
+  /** DELETE /obligations/:id/documents/:docId */
+  async removeDocument(req: Request, res: Response): Promise<void> {
+    res.json(await obligationDocumentService.remove(orgOf(req), idOf(req, 'id'), idOf(req, 'docId')));
   },
 
   /** GET /obligations/stats — dashboard figures. */
@@ -52,6 +83,11 @@ export const obligationsController = {
   /** POST /obligations/:id/return */
   async returnForFix(req: Request, res: Response): Promise<void> {
     res.json(await obligationService.decide(orgOf(req), await actorOf(req), idOf(req, 'id'), 'RETURN', req.body.comment));
+  },
+
+  /** POST /obligations/:id/reject — close the open request (reason required). */
+  async reject(req: Request, res: Response): Promise<void> {
+    res.json(await obligationService.decide(orgOf(req), await actorOf(req), idOf(req, 'id'), 'REJECT', req.body.comment));
   },
 
   /** POST /obligations/:id/collect */

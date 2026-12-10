@@ -1,4 +1,6 @@
 import type { Frequency, ProjectStatus } from '@/generated/prisma/client';
+import { SECTOR_LO } from '@/common/locale/lao-labels';
+import { fileRefs } from '@/common/files/file-ref.repository';
 import { currentCycle, dayAfter } from '@/modules/obligations/obligation.rules';
 import { AuditAction } from '@/generated/prisma/client';
 import { AUDIT_ENTITY, recordAudit } from '@/common/audit';
@@ -6,9 +8,12 @@ import { BadRequestError, ConflictError, IncompleteSectionsError, NotFoundError 
 import { formatDocumentNo, nextDocumentNo } from '@/common/sequence/document-number';
 import { isoDate, parseDate, todayUtc } from '@/common/utils/date-only';
 import { paginate, type Paginated } from '@/common/utils/pagination';
+import type { XlsxExport } from '@/common/utils/xlsx';
 import { withTransaction } from '@/infra/prisma';
 import { companyService, type CompanyService } from '@/modules/companies/company.service';
 import { geoService, type GeoService, placeOf, withoutPlace } from '@/modules/geo/geo.service';
+import { type ApprovalService, approvalService, type Decision, type DecisionOutcome } from '@/modules/approvals/approval.service';
+import { obligationService, type ObligationService } from '@/modules/obligations/obligation.service';
 import {
   type ProjectDetailRow,
   type ProjectListRow,
@@ -17,6 +22,8 @@ import {
 } from '@/modules/projects/project.repository';
 import {
   alignPayMethod,
+  canReactivate,
+  canSuspend,
   DELETABLE,
   isEditable,
   missingRequired,
@@ -27,22 +34,52 @@ import {
 import type {
   AddDocumentInput,
   CreateProjectInput,
+  ExportProjectsQuery,
   ListProjectsQuery,
   PutLicensesInput,
   ScheduleInput,
   UpdateProjectInput,
 } from '@/modules/projects/project.schema';
-import type { ProjectDetailView, ProjectListItem, ProjectScheduleView } from '@/modules/projects/project.types';
+import type {
+  ProjectDetailView,
+  ProjectHistoryItem,
+  ProjectListItem,
+  ProjectScheduleView,
+  ProjectSummary,
+} from '@/modules/projects/project.types';
 
 // 24 \times 60 \times 60 \times 1000 = 86,400,000
 const DAY_MS = 86_400_000;
+/** "ໃບອະນຸຍາດໃກ້ໝົດ": the business license ends within this many days (design `Biz`). */
+export const EXPIRING_DAYS = 90;
+const EXPORT_LIMIT = 5000;
+/** `approval_request.entity_type` of a registration. */
+const ENTITY = 'project';
+
+type Actor = { id: bigint; permissions: readonly string[] };
+
+/** Where a registration goes after a decision (ADVANCED keeps it waiting). */
+const REGISTER_OUTCOME: Partial<Record<DecisionOutcome, ProjectStatus>> = {
+  APPROVED: 'ACTIVE',
+  RETURNED: 'RETURNED',
+  REJECTED: 'CLOSED',
+};
+
+const STATUS_LO: Record<string, string> = {
+  DRAFT: 'ຮ່າງ',
+  PENDING_REVIEW: 'ລໍຖ້າອະນຸມັດ',
+  RETURNED: 'ສົ່ງກັບແກ້ໄຂ',
+  ACTIVE: 'ໃຊ້ງານ',
+  SUSPENDED: 'ປິດໃຊ້ງານ',
+  CLOSED: 'ປິດແລ້ວ',
+};
 
 const isoDateOrNull = (d: Date | null): string | null => (d ? isoDate(d) : null);
 /** `undefined` = leave as is, `null` = clear, a string = set. */
 const parseOptionalDate = (s: string | null | undefined): Date | null | undefined =>
   s === undefined ? undefined : s === null ? null : parseDate(s);
 
-function toListItem(p: ProjectListRow): ProjectListItem {
+function toListItem(p: ProjectListRow, owed: Map<string, bigint>): ProjectListItem {
   return {
     id: p.id,
     code: p.code,
@@ -50,11 +87,34 @@ function toListItem(p: ProjectListRow): ProjectListItem {
     sector: p.sector,
     status: p.status,
     province: p.province,
+    district: p.district,
+    latitude: p.latitude?.toString() ?? null,
+    longitude: p.longitude?.toString() ?? null,
     capacity_value: p.capacity_value?.toString() ?? null,
     capacity_unit: p.capacity_unit,
     company: p.company,
     license_expiry_date: isoDateOrNull(p.licenses[0]?.expiry_date ?? null),
+    owed: (owed.get(p.id.toString()) ?? 0n).toString(),
     updated_at: p.updated_at.toISOString(),
+  };
+}
+
+type HistoryRow = Awaited<ReturnType<ProjectRepository['history']>>[number];
+
+const fieldsOf = (changes: unknown): string[] =>
+  Array.isArray(changes) ? changes.map((c) => String((c as { field?: unknown }).field ?? '')).filter(Boolean) : [];
+
+function toHistoryItem(r: HistoryRow): ProjectHistoryItem {
+  const params = (r.summary_params ?? {}) as { reason?: unknown };
+  return {
+    id: r.id,
+    entity: r.entity_type === 'company' ? 'company' : 'project',
+    action: r.action,
+    summary_key: r.summary_key,
+    fields: fieldsOf(r.changes),
+    reason: typeof params.reason === 'string' ? params.reason : null,
+    actor_name: r.actor_name,
+    at: r.created_at.toISOString(),
   };
 }
 
@@ -113,15 +173,105 @@ export class ProjectService {
     private readonly repo: ProjectRepository = projectRepository,
     private readonly companies: CompanyService = companyService,
     private readonly geo: GeoService = geoService,
+    private readonly obligations: ObligationService = obligationService,
+    private readonly approvals: ApprovalService = approvalService,
   ) {}
 
-  async list(organizationId: bigint, userId: bigint, query: ListProjectsQuery): Promise<Paginated<ProjectListItem>> {
+  private async rows(organizationId: bigint, userId: bigint, query: ExportProjectsQuery, limit: number, offset: number) {
     const [rows, total] = await this.repo.list(organizationId, {
       ...query,
+      limit,
+      offset,
       expiresBefore: query.expiring_within_days ? new Date(Date.now() + query.expiring_within_days * DAY_MS) : undefined,
       createdBy: query.mine ? userId : undefined,
     });
-    return paginate(rows.map(toListItem), total, query);
+    const owed = await this.obligations.owedByProject(organizationId, rows.map((r) => r.id));
+    return { items: rows.map((r) => toListItem(r, owed)), total };
+  }
+
+  async list(organizationId: bigint, userId: bigint, query: ListProjectsQuery): Promise<Paginated<ProjectListItem>> {
+    const { items, total } = await this.rows(organizationId, userId, query, query.limit, query.offset);
+    return paginate(items, total, query);
+  }
+
+  /** Tab counts: all, active, license expiring within `EXPIRING_DAYS`, switched off, drafts. */
+  async summary(organizationId: bigint): Promise<ProjectSummary> {
+    const { byStatus, expiring } = await this.repo.summary(organizationId, new Date(Date.now() + EXPIRING_DAYS * DAY_MS));
+    const count = (...s: ProjectStatus[]) => byStatus.filter((r) => s.includes(r.status)).reduce((n, r) => n + r.count, 0);
+    return {
+      all: byStatus.reduce((n, r) => n + r.count, 0),
+      active: count('ACTIVE'),
+      expiring,
+      suspended: count('SUSPENDED'),
+      pending: count('PENDING_REVIEW'),
+      draft: count('DRAFT', 'RETURNED'),
+    };
+  }
+
+  /** "ສົ່ງອອກ" — the filtered list (or the ticked rows) as Excel, Lao headers. */
+  async exportXlsx(organizationId: bigint, userId: bigint, query: ExportProjectsQuery): Promise<XlsxExport> {
+    const { items } = await this.rows(organizationId, userId, query, EXPORT_LIMIT, 0);
+    return {
+      filename: `businesses-${isoDate(new Date())}.xlsx`,
+      sheets: [
+        {
+          name: 'ໜ່ວຍທຸລະກິດ',
+          headers: ['ລະຫັດ', 'ໜ່ວຍທຸລະກິດ', 'TIN', 'ໂຄງການ', 'ຂະແໜງການ', 'ແຂວງ', 'ເມືອງ', 'ສະຖານະ', 'ໃບອະນຸຍາດໝົດ', 'ຍອດຄ້າງ (₭)'],
+          rows: items.map((p) => [
+            p.code,
+            p.company.name,
+            p.company.tin,
+            p.name,
+            SECTOR_LO[p.sector] ?? p.sector,
+            p.province,
+            p.district,
+            STATUS_LO[p.status] ?? p.status,
+            p.license_expiry_date,
+            BigInt(p.owed),
+          ]),
+        },
+      ],
+    };
+  }
+
+  /** "ປະຫວັດ" tab: audited changes of the project and its company. */
+  async history(organizationId: bigint, id: bigint): Promise<{ items: ProjectHistoryItem[] }> {
+    const p = await this.load(organizationId, id);
+    const rows = await this.repo.history(organizationId, id, p.company_id);
+    return { items: rows.map(toHistoryItem) };
+  }
+
+  /** "ປິດໃຊ້ງານ": no new obligations; existing obligations and history stay as they are. */
+  async suspend(organizationId: bigint, userId: bigint, id: bigint, reason: string): Promise<ProjectDetailView> {
+    const p = await this.load(organizationId, id);
+    if (!canSuspend(p.status)) throw new ConflictError(`A project in status ${p.status} cannot be switched off`);
+    await this.repo.update(id, { status: 'SUSPENDED', suspended_reason: reason, suspended_at: new Date(), suspended_by: userId, updated_by: userId });
+    recordAudit({
+      action: AuditAction.ARCHIVE,
+      entityType: AUDIT_ENTITY.PROJECT,
+      entityId: id,
+      entityLabel: `${p.code} ${p.name}`,
+      summaryKey: 'project.suspended',
+      summaryParams: { reason },
+      changes: [{ field: 'status', from: p.status, to: 'SUSPENDED' }],
+    });
+    return this.get(organizationId, id);
+  }
+
+  /** "ເປີດໃຊ້ງານຄືນ" */
+  async reactivate(organizationId: bigint, userId: bigint, id: bigint): Promise<ProjectDetailView> {
+    const p = await this.load(organizationId, id);
+    if (!canReactivate(p.status)) throw new ConflictError(`A project in status ${p.status} is not switched off`);
+    await this.repo.update(id, { status: 'ACTIVE', suspended_reason: null, suspended_at: null, suspended_by: null, updated_by: userId });
+    recordAudit({
+      action: AuditAction.RESTORE,
+      entityType: AUDIT_ENTITY.PROJECT,
+      entityId: id,
+      entityLabel: `${p.code} ${p.name}`,
+      summaryKey: 'project.reactivated',
+      changes: [{ field: 'status', from: p.status, to: 'ACTIVE' }],
+    });
+    return this.get(organizationId, id);
   }
 
   async get(organizationId: bigint, id: bigint): Promise<ProjectDetailView> {
@@ -131,16 +281,17 @@ export class ProjectService {
   }
 
   private async toDetail(organizationId: bigint, p: ProjectDetailRow): Promise<ProjectDetailView> {
-    const [company, files] = await Promise.all([
+    const [company, fileMeta, owed, approval] = await Promise.all([
       this.companies.get(organizationId, p.company_id),
-      this.repo.filesByIds(organizationId, p.documents.map((d) => d.file_id)),
+      fileRefs.metaOf(organizationId, p.documents.map((d) => d.file_id)),
+      this.obligations.owedByProject(organizationId, [p.id]),
+      this.approvals.latestForEntity(organizationId, ENTITY, p.id),
     ]);
-    const fileById = new Map(files.map((f) => [f.id.toString(), f]));
     const contact = company.primary_contact;
     const sections = sectionsOf({
       company,
       project: p,
-      contact: contact ? { full_name: contact.full_name, phone: contact.phone } : null,
+      contact: contact ? { full_name: contact.full_name, phone: contact.phone, email: contact.email } : null,
       licenses: p.licenses,
       documentCount: p.documents.length,
       schedule: p.schedules[0] ? { amount: p.schedules[0].amount, settings: settingsOf(p.schedules[0].calc_params) } : null,
@@ -176,20 +327,19 @@ export class ProjectService {
         issued_date: isoDateOrNull(l.issued_date),
         expiry_date: isoDateOrNull(l.expiry_date),
       })),
-      documents: p.documents.map((d) => {
-        const f = fileById.get(d.file_id.toString());
-        return {
-          id: d.id,
-          doc_type: d.doc_type,
-          title: d.title,
-          file_id: d.file_id,
-          filename: f?.filename ?? null,
-          content_type: f?.content_type ?? null,
-          size_bytes: f?.size_bytes ?? null,
-          created_at: d.created_at.toISOString(),
-        };
-      }),
+      documents: p.documents.map((d) => ({
+        id: d.id,
+        doc_type: d.doc_type,
+        title: d.title,
+        file_id: d.file_id,
+        ...fileMeta(d.file_id),
+        created_at: d.created_at.toISOString(),
+      })),
       schedule: toScheduleView(p.schedules[0]),
+      owed: (owed.get(p.id.toString()) ?? 0n).toString(),
+      approval,
+      suspended_reason: p.suspended_reason,
+      suspended_at: p.suspended_at?.toISOString() ?? null,
       sections,
       missing_sections: missingRequired(sections),
       editable: isEditable(p.status),
@@ -286,7 +436,7 @@ export class ProjectService {
   }
 
   /**
-   * Sections 5 + 7 — upsert the project's registration schedule. Frequency and amount are
+   * Sections 5 + 6 — upsert the project's registration schedule. Frequency and amount are
    * columns (the obligations module reads them); the rest goes to `calc_params`.
    */
   async putSchedule(organizationId: bigint, userId: bigint, id: bigint, input: ScheduleInput): Promise<ProjectDetailView> {
@@ -333,7 +483,7 @@ export class ProjectService {
   /** Section 6 — attach an uploaded file (`POST /files` first). Allowed in any live status. */
   async addDocument(organizationId: bigint, userId: bigint, id: bigint, input: AddDocumentInput): Promise<ProjectDetailView> {
     await this.load(organizationId, id);
-    if (!(await this.repo.findFile(organizationId, input.file_id))) throw new BadRequestError('File not found — upload it first');
+    if (!(await fileRefs.allExist(organizationId, [input.file_id]))) throw new BadRequestError('File not found — upload it first');
     await this.repo.addDocument({
       organization_id: organizationId,
       project_id: id,
@@ -361,24 +511,65 @@ export class ProjectService {
     recordAudit({ action: AuditAction.DELETE, entityType: AUDIT_ENTITY.PROJECT, entityId: id, entityLabel: `${p.code} ${p.name}` });
   }
 
-  /** BU-11: sections 1–4 complete → ACTIVE straight away (registration needs no approval). */
+  /**
+   * "ສົ່ງຂໍອະນຸມັດ" — sections 1–5 complete → PENDING_REVIEW + a PROJECT_REGISTER request that
+   * follows the published approval workflow (else the built-in chain).
+   */
   async submit(organizationId: bigint, userId: bigint, id: bigint): Promise<ProjectDetailView> {
     const detail = await this.get(organizationId, id);
     if (!SUBMITTABLE.includes(detail.status as ProjectStatus)) {
       throw new ConflictError(`A project in status ${detail.status} cannot be submitted`);
     }
     if (detail.missing_sections.length) {
-      throw new IncompleteSectionsError('Complete sections 1–4 before submitting', { missing_sections: detail.missing_sections });
+      throw new IncompleteSectionsError('Complete sections 1–5 before submitting', { missing_sections: detail.missing_sections });
     }
-    await this.repo.update(id, { status: 'ACTIVE', approved_by: userId, approved_at: new Date(), updated_by: userId });
+    await withTransaction(async (tx) => {
+      await this.approvals.start(tx, {
+        organizationId,
+        type: 'PROJECT_REGISTER',
+        entityType: ENTITY,
+        entityId: id,
+        submittedBy: userId,
+      });
+      await this.repo.withDb(tx).update(id, { status: 'PENDING_REVIEW', updated_by: userId });
+    });
+    this.auditStatus(detail, 'PENDING_REVIEW');
+    return this.get(organizationId, id);
+  }
+
+  /**
+   * A decision on the open registration request: the last approval activates the business, a
+   * return reopens it for correction, a rejection closes it.
+   */
+  async decide(organizationId: bigint, actor: Actor, id: bigint, decision: Decision, comment?: string): Promise<ProjectDetailView> {
+    const p = await this.load(organizationId, id);
+    if (p.status !== 'PENDING_REVIEW') throw new ConflictError('This registration is not waiting for approval');
+    const to = await withTransaction(async (tx) => {
+      const { outcome } = await this.approvals.decideForEntity(tx, ENTITY, id, {
+        organizationId,
+        actorId: actor.id,
+        permissions: actor.permissions,
+        decision,
+        comment,
+      });
+      const next = REGISTER_OUTCOME[outcome];
+      if (!next) return null;
+      const approved = next === 'ACTIVE' ? { approved_by: actor.id, approved_at: new Date() } : {};
+      await this.repo.withDb(tx).update(id, { status: next, ...approved, updated_by: actor.id });
+      return next;
+    });
+    if (to) this.auditStatus(p, to);
+    return this.get(organizationId, id);
+  }
+
+  private auditStatus(p: { id: bigint; code: string; name: string; status: string }, to: ProjectStatus) {
     recordAudit({
       action: AuditAction.UPDATE,
       entityType: AUDIT_ENTITY.PROJECT,
-      entityId: id,
-      entityLabel: `${detail.code} ${detail.name}`,
-      changes: [{ field: 'status', from: detail.status, to: 'ACTIVE' }],
+      entityId: p.id,
+      entityLabel: `${p.code} ${p.name}`,
+      changes: [{ field: 'status', from: p.status, to }],
     });
-    return this.get(organizationId, id);
   }
 }
 
