@@ -93,15 +93,6 @@ export interface MeBranch {
   is_default: boolean;
 }
 
-/** A compact stored policy, shipped so the SPA can mirror the server's can() for UI gating. */
-export interface MePolicy {
-  effect: 'ALLOW' | 'DENY';
-  action: string;
-  subject: string;
-  conditions: unknown | null;
-  role_id: bigint | null;
-}
-
 /**
  * The role the member holds in the selected org. A property of the MEMBERSHIP, not the
  * user — which is why it sits here and not on {@link MeUser}: `/me` answers with
@@ -122,7 +113,6 @@ export interface MeResponse {
   permissions: string[];
   branches: MeBranch[];
   default_branch_id: bigint | null;
-  policies: MePolicy[];
   entitlements: MeEntitlements;
 }
 

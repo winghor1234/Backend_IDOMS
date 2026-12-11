@@ -428,7 +428,7 @@ function buildDocument() {
       {
         name: 'me',
         description:
-          'The signed-in account: profile, permissions, branches, policies, entitlements.',
+          'The signed-in account: profile, permissions, branches, entitlements.',
       },
     ],
   });

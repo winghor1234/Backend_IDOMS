@@ -25,9 +25,8 @@ function makeCtx(opts: { roleId?: bigint | null } = {}): AuthContext {
 
 function makeAC(perms: string[] = []) {
   const resolvePermissions = jest.fn(async () => perms);
-  const loadPolicies = jest.fn(async () => []);
   const loadContext = jest.fn(async () => makeCtx());
-  const deps: AccessControlDeps = { loadContext, resolvePermissions, loadPolicies };
+  const deps: AccessControlDeps = { loadContext, resolvePermissions };
   return { ac: createAccessControl(deps), resolvePermissions, loadContext };
 }
 

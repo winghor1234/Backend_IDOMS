@@ -3,12 +3,7 @@ import { Router } from 'express';
 import { asyncHandler } from '@/common/utils/asyncHandler';
 import { authGuard, requirePermission, validate } from '@/common/middleware';
 import { paymentsController } from '@/modules/payments/payments.controller';
-import {
-  listPaymentsQuery,
-  needEvidenceSchema,
-  paymentIdParam,
-  verifySchema,
-} from '@/modules/payments/payment.schema';
+import { listPaymentsQuery, needEvidenceSchema, paymentIdParam, verifySchema, } from '@/modules/payments/payment.schema';
 
 /**
  * Mounted at /api/v1/payments — ການເງິນ (ກວດການຊຳລະ → ປິດພັນທະ).
@@ -26,15 +21,5 @@ paymentsRoutes.get('/', ...read, validate({ query: listPaymentsQuery }), asyncHa
 // Literal path BEFORE `/:id`.
 paymentsRoutes.get('/summary', ...read, asyncHandler(paymentsController.summary));
 paymentsRoutes.get('/:id', ...read, validate({ params: paymentIdParam }), asyncHandler(paymentsController.get));
-paymentsRoutes.post(
-  '/:id/verify',
-  ...verify,
-  validate({ params: paymentIdParam, body: verifySchema }),
-  asyncHandler(paymentsController.verify),
-);
-paymentsRoutes.post(
-  '/:id/need-evidence',
-  ...verify,
-  validate({ params: paymentIdParam, body: needEvidenceSchema }),
-  asyncHandler(paymentsController.needEvidence),
-);
+paymentsRoutes.post('/:id/verify', ...verify, validate({ params: paymentIdParam, body: verifySchema }), asyncHandler(paymentsController.verify),);
+paymentsRoutes.post('/:id/need-evidence', ...verify, validate({ params: paymentIdParam, body: needEvidenceSchema }), asyncHandler(paymentsController.needEvidence),);

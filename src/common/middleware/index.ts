@@ -25,5 +25,5 @@ export { contentLocale } from '@/common/middleware/contentLocale';
 export { authGuard } from '@/common/middleware/authGuard';
 export { loadUserOrg, ensureAuthContext } from '@/common/middleware/loadUserOrg';
 export { requirePermission, requireAnyPermission } from '@/common/middleware/rbac';
-export { requirePolicy, getBranchScope } from '@/access';
+export { getBranchScope } from '@/access';
 export { metricsMiddleware, metricsHandler, registry } from '@/common/middleware/metrics';

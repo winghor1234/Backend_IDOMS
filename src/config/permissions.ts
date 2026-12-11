@@ -12,8 +12,6 @@ const PLATFORM_CODES = [
   'platform.organization.delete',
   'platform.roles.read',
   'platform.roles.manage',
-  'platform.policies.read',
-  'platform.policies.manage',
   'platform.branding.manage',
   'platform.audit.read',
   'platform.audit.export',
@@ -80,7 +78,6 @@ export const DANGER_ZONE_CODES = ['platform.organization.delete', 'platform.memb
 const MEMBER_GRANTS = [
   'platform.users.read',
   'platform.roles.read',
-  'platform.policies.read',
   'platform.notifications.preferences',
   // The personal notification inbox and its SSE stream (`/notifications/stream`). The service
   // scopes every row to (org, user), so this is the member's own inbox only.
@@ -107,6 +104,7 @@ export const SYSTEM_ROLES: RoleSeed[] = [
     description: 'Tracking: registers projects and obligations, follows up and submits for approval.',
     grants: [
       ...MEMBER_GRANTS,
+      'platform.files.upload',
       'projects.read',
       'projects.manage',
       'obligations.read',

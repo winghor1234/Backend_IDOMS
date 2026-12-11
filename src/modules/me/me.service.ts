@@ -29,7 +29,6 @@ import { authRepository } from '@/modules/auth/auth.repository';
 import { organizationRepository } from '@/modules/organizations/organization.repository';
 import { organizationService } from '@/modules/organizations/organization.service';
 import { roleService } from '@/modules/roles/role.service';
-import { policyRepository } from '@/modules/policies/policy.repository';
 import { type MeRepository, meRepository } from '@/modules/me/me.repository';
 import { recordSelfAudit } from '@/modules/me/me.audit';
 import { suggestFreeUsername } from '@/modules/users/username-availability';
@@ -315,7 +314,6 @@ export class MeService {
         permissions: [],
         branches: [],
         default_branch_id: null,
-        policies: [],
         entitlements: EMPTY_ENTITLEMENTS,
       };
     }
@@ -326,10 +324,7 @@ export class MeService {
     // leaked by saying so — every other org-scoped route still 403s, and the caller is
     // a verified member of the org either way. See LoadContextOptions.
     const ctx = await organizationService.loadContext(userId, orgId, { bypassAccessGate: true });
-    const [effectiveRole, policies] = await Promise.all([
-      roleService.getEffectiveRole(ctx.membership.role_id),
-      policyRepository.loadForMember(ctx.organization.id, ctx.membership.role_id ?? null),
-    ]);
+    const effectiveRole = await roleService.getEffectiveRole(ctx.membership.role_id);
 
     return {
       user: meUser,
@@ -339,13 +334,6 @@ export class MeService {
       // No branches in this system; the SPA still reads these two fields.
       branches: [],
       default_branch_id: null,
-      policies: policies.map((p) => ({
-        effect: p.effect,
-        action: p.action,
-        subject: p.subject,
-        conditions: p.conditions ?? null,
-        role_id: p.role_id ?? null,
-      })),
       entitlements: EMPTY_ENTITLEMENTS,
     };
   }

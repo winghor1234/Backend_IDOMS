@@ -4,7 +4,6 @@ import { authRoutes } from '@/modules/auth/auth.routes';
 import { meRoutes } from '@/modules/me/me.routes';
 import { usersRoutes } from '@/modules/users/users.routes';
 import { rolesRoutes } from '@/modules/roles/roles.routes';
-import { policiesRoutes } from '@/modules/policies/policies.routes';
 import { organizationRoutes } from '@/modules/organizations/organization.routes';
 import { filesRoutes } from '@/modules/files/files.routes';
 import { systemRoutes } from '@/modules/system/system.routes';
@@ -78,7 +77,7 @@ export const API_RESOURCES: readonly ApiResource[] = [
     category: 'identity',
     label: 'Current User',
     description:
-      'Bootstrap payload for every frontend: profile, permissions, policies.',
+      'Bootstrap payload for every frontend: profile, permissions.',
     auth: true,
     router: meRoutes,
   },
@@ -97,14 +96,6 @@ export const API_RESOURCES: readonly ApiResource[] = [
     description: 'Roles and the permission catalog they are assembled from.',
     auth: true,
     router: rolesRoutes,
-  },
-  {
-    path: '/policies',
-    category: 'identity',
-    label: 'Policies',
-    description: 'Stored ABAC policies evaluated on every scoped request — deny always wins.',
-    auth: true,
-    router: policiesRoutes,
   },
   {
     path: '/organizations',

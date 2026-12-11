@@ -5,7 +5,6 @@ export const AUDIT_ENTITY = {
   ORGANIZATION_MEMBER: 'organization_member',
   USER: 'user',
   ROLE: 'role',
-  POLICY: 'policy',
   SESSION: 'session',
   SETTING: 'setting',
   API_KEY: 'api_key',

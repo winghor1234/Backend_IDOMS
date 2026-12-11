@@ -7,8 +7,8 @@ import { ALL_PERMISSION_CODES } from '@/config/permissions';
 import { closeServer, listenOnLoopback, type Server } from './support/http-server';
 
 /**
- * Route integration tests for the access-control platform (roles, the ABAC
- * policy layer, invite→accept, and register→onboarding). Real test DB — gated by
+ * Route integration tests for the access-control platform (roles,
+ * invite→accept, and register→onboarding). Real test DB — gated by
  * RUN_INTEGRATION (set after `prisma migrate deploy && prisma db seed`).
  *
  * Ids are resolved from the DB in `beforeAll`, never hardcoded: they are
@@ -269,7 +269,6 @@ describeIntegration('Access-control platform (integration)', () => {
       const meBefore = await request(server).get('/api/v1/me').set(auth(regAccess));
       expect(meBefore.status).toBe(200);
       expect(meBefore.body.organization).toBeNull();
-      expect(meBefore.body.policies).toEqual([]);
 
       // Create the org (authGuard only — no org yet).
       const created = await request(server)

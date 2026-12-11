@@ -1,6 +1,6 @@
 /**
  * Access-control library — the single public surface for authentication, RBAC,
- * branch scope, and the ABAC policy layer. App code imports from `@/access`, never
+ * and branch scope. App code imports from `@/access`, never
  * a deep path. See ./README.md for the adoption recipe.
  */
 
@@ -14,10 +14,6 @@ export type {
   CanInput,
   Decision,
   DenyReason,
-  PolicyEffectValue,
-  PolicyRule,
-  PrincipalAttrs,
-  ResourceLoader,
 } from './types';
 
 // Pure mechanics (portable, no app deps)
@@ -33,7 +29,6 @@ export {
   type SessionStateReader,
 } from './session-state';
 export { branchIdsOf, branchScopeFromMembership, resolveBranchWhere } from './branch-scope';
-export { evaluatePolicies, matchConditions, type PolicyEvalContext, type PolicyOutcome } from './policy';
 export {
   definePermissionCatalog,
   humanize,
@@ -63,7 +58,6 @@ export {
   loadUserOrg,
   requirePermission,
   requireAnyPermission,
-  requirePolicy,
   getBranchScope,
   can,
   permissionCodesOf,

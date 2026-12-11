@@ -30,7 +30,6 @@ const counters: [string, () => Promise<number>][] = [
   ['Permission', () => prisma.permission.count()],
   ['Role', () => prisma.role.count()],
   ['RolePermission', () => prisma.rolePermission.count()],
-  ['Policy', () => prisma.policy.count()],
   ['File', () => prisma.file.count()],
   // Settings, notifications, audit, keys
   ['Notification', () => prisma.notification.count()],

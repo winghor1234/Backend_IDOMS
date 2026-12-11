@@ -24,18 +24,6 @@ enum OrganizationStatus {
   ARCHIVED // scheduled for purge — see Organization.deletion_scheduled_at
 }
 
-enum MemberStatus {
-  ACTIVE
-  INACTIVE
-  SUSPENDED
-}
-
-enum PolicyEffect {
-  ALLOW
-  DENY
-}
-
-
 enum AuditActorType {
   USER // an org member acting in the portal
   STAFF // platform staff acting across orgs (mirrors AuditLog.is_staff_action)
@@ -261,7 +249,6 @@ model Organization {
   sessions Session[]
   members  OrganizationMember[]
   roles    Role[]
-  policies Policy[]
   files    File[]
 
   @@index([deletion_scheduled_at])
@@ -296,11 +283,9 @@ model OrganizationMember {
   unit          String?      @db.VarChar(20)
   /// ສາຂາ the member belongs to (a label: everyone still sees every branch's data).
   branch_id     BigInt?
-
   created_at DateTime  @default(now())
   updated_at DateTime  @default(now()) @updatedAt
   deleted_at DateTime?
-
   user         User         @relation(fields: [user_id], references: [id], onDelete: Cascade)
   organization Organization @relation(fields: [organization_id], references: [id], onDelete: Cascade)
   role         Role?        @relation(fields: [role_id], references: [id], onDelete: Restrict)
@@ -317,6 +302,12 @@ model OrganizationMember {
   @@index([accepted_at])
   @@index([branch_id])
   @@map("organization_member")
+}
+
+enum MemberStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
 }
 
 // ─── Platform Core: Roles & Permissions (hard-delete) ────────────────────────
@@ -350,7 +341,6 @@ model Role {
   deleted_by BigInt? // null for rows deleted before Trash shipped
   permissions     RolePermission[]
   members         OrganizationMember[]
-  policies        Policy[]
   approval_stages ApprovalWorkflowStage[]
   organization    Organization?           @relation(fields: [organization_id], references: [id], onDelete: Cascade)
 
@@ -362,7 +352,6 @@ model Role {
 model RolePermission {
   role_id       BigInt
   permission_id BigInt
-
   created_at DateTime  @default(now())
   updated_at DateTime  @default(now()) @updatedAt
   deleted_at DateTime?
@@ -373,30 +362,6 @@ model RolePermission {
   @@id([role_id, permission_id])
   @@index([permission_id])
   @@map("role_permission")
-}
-
-// ─── ABAC: Stored policy layer ───────────────────────────────────────────────
-
-model Policy {
-  id              BigInt       @id @default(autoincrement())
-  organization_id BigInt
-  role_id         BigInt? // null = applies to every member; set = only when acting under this role
-  effect          PolicyEffect
-  action          String // read | create | update | delete | manage | *
-  subject         String // Branch | Role | User | Policy | *
-  conditions      Json? // null = unconditional
-  description     String?
-
-  created_at DateTime  @default(now())
-  updated_at DateTime  @default(now()) @updatedAt
-  deleted_at DateTime?
-
-  organization Organization @relation(fields: [organization_id], references: [id], onDelete: Cascade)
-  role         Role?        @relation(fields: [role_id], references: [id], onDelete: Cascade)
-
-  @@index([organization_id, subject, action])
-  @@index([role_id])
-  @@map("policy")
 }
 
 // ─── Platform Core: Files (soft-delete) ──────────────────────────────────────

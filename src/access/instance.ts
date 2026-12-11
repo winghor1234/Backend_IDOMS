@@ -1,13 +1,11 @@
 import { organizationService } from '@/modules/organizations/organization.service';
 import { roleService } from '@/modules/roles/role.service';
-import { policyRepository } from '@/modules/policies/policy.repository';
 import { createAccessControl } from './create-access-control';
 
 
 export const accessControl = createAccessControl({
   loadContext: (userId, orgId) => organizationService.loadContext(userId, orgId),
   resolvePermissions: (roleId) => roleService.getPermissionCodes(roleId),
-  loadPolicies: (organizationId, roleId) => policyRepository.loadForMember(organizationId, roleId),
 });
 
 export const {
@@ -15,7 +13,6 @@ export const {
   loadUserOrg,
   requirePermission,
   requireAnyPermission,
-  requirePolicy,
   getBranchScope,
   can,
   permissionCodesOf,

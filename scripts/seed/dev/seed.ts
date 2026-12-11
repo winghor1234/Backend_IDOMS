@@ -50,27 +50,6 @@ async function seedMembers(demoOrg: SeededOrg, idByEmail: Map<string, bigint>): 
   console.log(`  ✓ ${SEED_LOGINS.length} flagship members`);
 }
 
-/** One ABAC policy per org — a role-scoped ALLOW. */
-async function seedPolicies(orgIds: Map<string, SeededOrg>): Promise<void> {
-  let n = 0;
-  for (const [slug, org] of orgIds) {
-    const policies: { effect: 'ALLOW' | 'DENY'; action: string; subject: string; role: string | null; conditions?: Record<string, boolean>; desc: string }[] = [
-      { effect: 'ALLOW', action: 'manage', subject: 'Role', role: 'role_admin', desc: 'Admins may manage roles.' },
-    ];
-    for (const p of policies) {
-      const roleId = p.role === null ? null : idFor(roleKey(p.role));
-      const data = { organization_id: org.orgId, role_id: roleId, effect: p.effect, action: p.action, subject: p.subject, conditions: p.conditions ?? undefined, description: p.desc };
-      await resolveByNaturalKey(`policy_${slug}_${p.action}_${p.subject}`, {
-        find: () => prisma.policy.findFirst({ where: { organization_id: org.orgId, effect: p.effect, action: p.action, subject: p.subject } }),
-        update: (id) => prisma.policy.update({ where: { id }, data }),
-        create: () => prisma.policy.create({ data }),
-      });
-      n += 1;
-    }
-  }
-  console.log(`  ✓ ${n} policies (across ${orgIds.size} orgs)`);
-}
-
 /** One active session per flagship user, scoped to the demo org. */
 async function seedSessions(demoOrgId: bigint, idByEmail: Map<string, bigint>): Promise<void> {
   const expiresAt = new Date('2026-12-31T00:00:00Z');
@@ -103,7 +82,6 @@ async function main(): Promise<void> {
   const userIds = DEMO_USERS.map((u) => idByEmail.get(seedLogin(u))).filter((v): v is bigint => v !== undefined);
 
   await seedMembers(demoOrg, idByEmail);
-  await seedPolicies(orgIds);
   await seedSessions(demoOrg.orgId, idByEmail);
   await seedPlatform(prisma, demoOrg.orgId, ownerId, orgIds, userIds);
   await seedExtras(prisma, userIds);
