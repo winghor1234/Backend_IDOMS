@@ -1,16 +1,17 @@
-import type { ObligationStatus } from '@/generated/prisma/client';
+import type { CollectionAction, ObligationStatus, Prisma, Sector } from '@/generated/prisma/client';
 import { AuditAction } from '@/generated/prisma/client';
 import { AUDIT_ENTITY, recordAudit } from '@/common/audit';
 import { BadRequestError, ConflictError, NotFoundError } from '@/common/errors';
 import { formatDocumentNo, nextDocumentNo } from '@/common/sequence/document-number';
 import { paginate, type Paginated } from '@/common/utils/pagination';
 import { isoDate, parseDate, todayUtc } from '@/common/utils/date-only';
-import { actorNames } from '@/common/people/actor-name.repository';
+import { type ActorLookup, actorNames } from '@/common/people/actor-name.repository';
 import { fileRefs } from '@/common/files/file-ref.repository';
 import { OBLIGATION_STATUS_LO, SECTOR_LO } from '@/common/locale/lao-labels';
 import type { XlsxExport } from '@/common/utils/xlsx';
 import { withTransaction } from '@/infra/prisma';
 import { approvalService, type ApprovalService, type Decision } from '@/modules/approvals/approval.service';
+import { type PeriodService, periodService } from '@/modules/periods/period.service';
 import {
   type ObligationDetailRow,
   type ObligationListRow,
@@ -26,6 +27,7 @@ import {
   OBJECTABLE,
   isEditable,
   isOverdue,
+  newDueProblem,
   objectionTakeOff,
   OPEN,
   periodKeyOf,
@@ -37,6 +39,7 @@ import {
 import type {
   CreateObligationInput,
   ExportObligationsQuery,
+  ExtensionInput,
   ObjectionInput,
   ObligationFilters,
   ListObligationsQuery,
@@ -48,9 +51,14 @@ import type {
   ObligationStats,
   ObligationSummary,
   ObligationTypeView,
+  FollowUpView,
+  DefaultTermsView,
 } from '@/modules/obligations/obligation.types';
 
 const ENTITY = 'obligation';
+/** `obligation_document.kind` of an extension request's letter / evidence. */
+const EXTENSION_DOC = 'EXTENSION_REQUEST';
+const LETTER_REQUIRED = 'Attach the signed request letter';
 const EXPORT_LIMIT = 5000;
 
 /** The list filters as the repository reads them (one status, a stage, or the chase list). */
@@ -82,8 +90,23 @@ export function evidence(organizationId: bigint, obligationId: bigint, fileId: b
   return { organization_id: organizationId, obligation_id: obligationId, kind: 'EVIDENCE', title: title ?? null, file_id: fileId, created_by: userId };
 }
 
-function toListItem(o: ObligationListRow): ObligationListItem {
-  const { company, ...project } = o.project;
+export function toFollowUp(f: CollectionAction, who: ActorLookup): FollowUpView {
+  return {
+    id: f.id,
+    type: f.type,
+    result: f.result,
+    next_follow_up: f.next_follow_up ? isoDate(f.next_follow_up) : null,
+    contacted_at: f.contacted_at.toISOString(),
+    actor: who(f.created_by),
+  };
+}
+
+function toListItem(o: ObligationListRow, followUp: ObligationListItem['follow_up']): ObligationListItem {
+  const {
+    company: { contacts, ...company },
+    ...project
+  } = o.project;
+  const contact = contacts[0];
   return {
     id: o.id,
     code: o.code,
@@ -99,6 +122,8 @@ function toListItem(o: ObligationListRow): ObligationListItem {
     type: o.obligation_type,
     project,
     company,
+    contact: contact ? { name: contact.full_name, phone: contact.phone } : null,
+    follow_up: followUp,
     updated_at: o.updated_at.toISOString(),
     auto: o.schedule_id !== null,
   };
@@ -115,6 +140,7 @@ export class ObligationService {
   constructor(
     private readonly repo: ObligationRepository = obligationRepository,
     private readonly approvals: ApprovalService = approvalService,
+    private readonly periods: Pick<PeriodService, 'dueFor'> = periodService,
   ) {}
 
   async list(organizationId: bigint, query: ListObligationsQuery): Promise<Paginated<ObligationListItem>> {
@@ -125,7 +151,26 @@ export class ObligationService {
       limit: query.limit,
       offset: query.offset,
     });
-    return paginate(rows.map(toListItem), total, query);
+    const followUps = await this.followUpTotals(rows.map((o) => o.id));
+    return paginate(
+      rows.map((o) => toListItem(o, followUps(o.id))),
+      total,
+      query,
+    );
+  }
+
+  /** Count + latest follow-up per obligation, for a page of list rows. */
+  private async followUpTotals(ids: bigint[]): Promise<(id: bigint) => ObligationListItem['follow_up']> {
+    if (!ids.length) return () => ({ count: 0, last: null });
+    const { counts, latest } = await this.repo.followUpTotals(ids);
+    const who = await actorNames.lookup(latest.map((f) => f.created_by));
+    return (id) => {
+      const last = latest.find((f) => f.obligation_id === id);
+      return {
+        count: counts.find((c) => c.obligation_id === id)?._count._all ?? 0,
+        last: last ? toFollowUp(last, who) : null,
+      };
+    };
   }
 
   /** The list page's figures: count per stage tab, the found total, what is still owed. */
@@ -225,12 +270,14 @@ export class ObligationService {
 
   private async toDetail(organizationId: bigint, o: ObligationDetailRow): Promise<ObligationDetailView> {
     const [who, approvals, fileMeta] = await Promise.all([
-      actorNames.lookup(o.history.map((h) => h.actor_id)),
+      actorNames.lookup([...o.history.map((h) => h.actor_id), ...o.collection.map((f) => f.created_by)]),
       this.approvals.historyForEntity(organizationId, ENTITY, o.id),
       fileRefs.metaOf(organizationId, o.documents.map((d) => d.file_id)),
     ]);
+    const followUps = o.collection.map((f) => toFollowUp(f, who));
     return {
-      ...toListItem(o),
+      ...toListItem(o, { count: followUps.length, last: followUps[0] ?? null }),
+      follow_ups: followUps,
       currency_code: o.currency_code,
       waived_total: o.waived_total.toString(),
       note: o.note,
@@ -306,19 +353,11 @@ export class ObligationService {
     const fileIds = input.file_ids ?? [];
     if (!(await fileRefs.allExist(organizationId, fileIds))) throw new BadRequestError('File not found — upload it first');
 
-    // Defaults come from registration sections 5 + 7: the schedule's type (= its cycle) and the
-    // monthly amount × the months in that cycle, for the cycle today falls in.
-    const schedule = await this.repo.findSchedule(project.id);
-    const typeId = input.obligation_type_id ?? schedule?.obligation_type_id;
-    const type = typeId
-      ? await this.repo.findType(organizationId, typeId)
-      : (await this.repo.listTypes(organizationId))[0];
-    if (!type) throw new BadRequestError('No obligation type is configured for this organization');
-
     const today = new Date();
-    const period = currentCycle(today, type.frequency, schedule?.due_day ?? type.default_due_day);
+    const terms = await this.termsFor(organizationId, project, input.obligation_type_id, today);
+    const { type, period } = terms;
     const due = input.due_date ? parseDate(input.due_date) : period.due;
-    const amount = input.amount !== undefined ? BigInt(input.amount) : cycleAmount(schedule?.amount ?? 0n, type.frequency);
+    const amount = input.amount !== undefined ? BigInt(input.amount) : terms.amount;
 
     const id = await withTransaction(async (tx) => {
       const key = periodKeyOf(today);
@@ -352,6 +391,41 @@ export class ObligationService {
       after: { code: view.code, project: project.code, type: type.name, amount: view.amount, due_date: view.due_date },
     });
     return view;
+  }
+
+  /** GET /obligations/default-terms — what "ສ້າງພັນທະ" proposes for a project (and which period set the due date). */
+  async defaultTerms(organizationId: bigint, projectId: bigint, typeId?: bigint): Promise<DefaultTermsView> {
+    const project = await this.repo.findProject(organizationId, projectId);
+    if (!project) throw new NotFoundError('Project not found');
+    const t = await this.termsFor(organizationId, project, typeId, new Date());
+    return {
+      obligation_type_id: t.type.id,
+      period_start: isoDate(t.period.start),
+      period_end: isoDate(t.period.end),
+      due_date: isoDate(t.period.due),
+      amount: t.amount,
+      period: t.setBy,
+    };
+  }
+
+  /**
+   * Defaults from registration sections 5 + 7 — the schedule's type (= its cycle), the monthly
+   * amount × the months in that cycle, for the cycle today falls in — with the due date of an
+   * active department period when one covers it.
+   */
+  private async termsFor(organizationId: bigint, project: { id: bigint; sector: Sector }, typeId: bigint | undefined, today: Date) {
+    const schedule = await this.repo.findSchedule(project.id);
+    const id = typeId ?? schedule?.obligation_type_id;
+    const type = id ? await this.repo.findType(organizationId, id) : (await this.repo.listTypes(organizationId))[0];
+    if (!type) throw new BadRequestError('No obligation type is configured for this organization');
+    const cycle = currentCycle(today, type.frequency, schedule?.due_day ?? type.default_due_day);
+    const set = await this.periods.dueFor(organizationId, project.sector, type.frequency, cycle.start);
+    return {
+      type,
+      period: set ? { ...cycle, due: set.due } : cycle,
+      amount: cycleAmount(schedule?.amount ?? 0n, type.frequency),
+      setBy: set?.period ?? null,
+    };
   }
 
   /** Amount, due date, type, period and note — only while DRAFT / RETURNED. */
@@ -543,38 +617,115 @@ export class ObligationService {
    */
   async fileObjection(organizationId: bigint, userId: bigint, id: bigint, input: ObjectionInput): Promise<ObligationDetailView> {
     const o = await this.load(organizationId, id);
-    if (!OBJECTABLE.includes(o.status)) throw new ConflictError(`A request cannot be filed in status ${o.status}`);
-    if (await this.hasPendingRequest(organizationId, id)) {
-      throw new ConflictError('Another request on this obligation is waiting for approval');
-    }
+    await this.assertRequestable(organizationId, o);
     const amount = input.requested_amount !== undefined ? BigInt(input.requested_amount) : null;
     if (amount !== null && amount > o.balance) throw new BadRequestError('The amount is more than the balance');
     const newDue = input.new_due_date ? parseDate(input.new_due_date) : null;
     if (newDue && newDue < todayUtc()) throw new BadRequestError('The new due date cannot be in the past');
 
     await withTransaction(async (tx) => {
-      const repo = this.repo.withDb(tx);
-      await repo.createObjection({
+      const row = await this.repo.withDb(tx).createObjection({
         organization_id: organizationId,
         obligation_id: o.id,
         type: input.type,
         reason: input.reason,
         requested_amount: input.type === 'WAIVER' ? o.balance : amount,
         new_due_date: newDue,
-        status: 'PENDING',
+        status: 'DRAFT',
         created_by: userId,
       });
-      await this.approvals.start(tx, {
-        organizationId,
-        type: 'OBJECTION',
-        entityType: ENTITY,
-        entityId: id,
-        submittedBy: userId,
-      });
-      await this.move(repo, o, 'OBJECTION', 'FILE_OBJECTION', userId, { previous_status: o.status }, input.reason);
+      await this.sendForApproval(tx, userId, o, row, 'FILE_OBJECTION');
     });
     this.audit(o, 'OBJECTION');
     return this.get(organizationId, id);
+  }
+
+  /**
+   * ຄຳຮ້ອງເລື່ອນ / ຜ່ອນຜັນ (design `Per`): records the company's request as a DRAFT (EXT-YYMM-NNNN)
+   * with its letter; `submit` sends it for approval straight away. Returns the request id.
+   */
+  async createExtension(organizationId: bigint, userId: bigint, input: ExtensionInput): Promise<bigint> {
+    const o = await this.load(organizationId, input.obligation_id);
+    if (!OBJECTABLE.includes(o.status)) throw new ConflictError(`A request cannot be filed in status ${o.status}`);
+    const newDue = parseDate(input.new_due_date);
+    const bad = newDueProblem(newDue, o.due_date);
+    if (bad) throw new BadRequestError(bad);
+    if (!(await fileRefs.allExist(organizationId, input.file_ids))) throw new BadRequestError('File not found — upload it first');
+    // Checked before the draft exists, so a refused "send" leaves no stray draft behind.
+    if (input.submit) {
+      await this.assertRequestable(organizationId, o);
+      if (!input.file_ids.length) throw new BadRequestError(LETTER_REQUIRED);
+    }
+    const id = await withTransaction(async (tx) => {
+      const repo = this.repo.withDb(tx);
+      const key = periodKeyOf(todayUtc());
+      const row = await repo.createObjection({
+        organization_id: organizationId,
+        obligation_id: o.id,
+        code: formatDocumentNo('EXT', await nextDocumentNo(tx, organizationId, 'EXT', key), key),
+        type: input.type,
+        reason: input.reason,
+        from_due_date: o.due_date,
+        new_due_date: newDue,
+        installments: input.type === 'INSTALLMENT' ? (input.installments ?? null) : null,
+        status: 'DRAFT',
+        created_by: userId,
+      });
+      await repo.addDocuments(
+        input.file_ids.map((f) => ({ ...evidence(organizationId, o.id, f, userId), kind: EXTENSION_DOC, objection_id: row.id })),
+      );
+      if (input.submit) await this.sendForApproval(tx, userId, o, row, 'FILE_EXTENSION');
+      return row.id;
+    });
+    if (input.submit) this.audit(o, 'OBJECTION');
+    return id;
+  }
+
+  /** "ສົ່ງຄຳຮ້ອງ" of an extension draft: needs its signed letter and no other request waiting. */
+  async submitExtension(organizationId: bigint, userId: bigint, objectionId: bigint): Promise<void> {
+    const x = await this.repo.findDraftObjection(organizationId, objectionId);
+    if (!x) throw new ConflictError('Only a draft request can be sent');
+    const o = await this.load(organizationId, x.obligation_id);
+    await this.assertRequestable(organizationId, o);
+    const bad = x.new_due_date ? newDueProblem(x.new_due_date, o.due_date) : null;
+    if (bad) throw new BadRequestError(bad);
+    if (!x._count.documents) throw new BadRequestError(LETTER_REQUIRED);
+    await withTransaction((tx) => this.sendForApproval(tx, userId, o, x, 'FILE_EXTENSION'));
+    this.audit(o, 'OBJECTION');
+  }
+
+  /** A request needs a sent notice, money owed, and nothing else waiting for approval. */
+  private async assertRequestable(organizationId: bigint, o: { id: bigint; status: ObligationStatus }): Promise<void> {
+    if (!OBJECTABLE.includes(o.status)) throw new ConflictError(`A request cannot be filed in status ${o.status}`);
+    if (await this.hasPendingRequest(organizationId, o.id)) {
+      throw new ConflictError('Another request on this obligation is waiting for approval');
+    }
+  }
+
+  /** Starts the OBJECTION approval for a request; the obligation waits in OBJECTION and remembers where it was. */
+  private async sendForApproval(
+    tx: Prisma.TransactionClient,
+    userId: bigint,
+    o: { id: bigint; organization_id: bigint; status: ObligationStatus; due_date: Date },
+    request: { id: bigint; reason: string; new_due_date: Date | null },
+    action: 'FILE_OBJECTION' | 'FILE_EXTENSION',
+  ): Promise<void> {
+    const approval = await this.approvals.start(tx, {
+      organizationId: o.organization_id,
+      type: 'OBJECTION',
+      entityType: ENTITY,
+      entityId: o.id,
+      submittedBy: userId,
+    });
+    const repo = this.repo.withDb(tx);
+    await repo.updateObjection(request.id, {
+      status: 'PENDING',
+      approval_id: approval.id,
+      submitted_at: new Date(),
+      // "ກຳນົດເດີມ" = the due date when it was sent (a draft may wait while the date moves).
+      from_due_date: request.new_due_date ? o.due_date : null,
+    });
+    await this.move(repo, o, 'OBJECTION', action, userId, { previous_status: o.status }, request.reason);
   }
 
   /**
@@ -645,7 +796,7 @@ export class ObligationService {
   }
 
   /** "ຂໍທວງຂັ້ນສູງ (ສົ່ງຂໍອະນຸມັດ)" — stays COLLECTING until the ESCALATION request is approved. */
-  async requestEscalation(organizationId: bigint, userId: bigint, id: bigint, note?: string): Promise<ObligationDetailView> {
+  async requestEscalation(organizationId: bigint, userId: bigint, id: bigint, reason: string): Promise<ObligationDetailView> {
     const o = await this.load(organizationId, id);
     if (!ESCALATABLE.includes(o.status)) throw new ConflictError('Only an obligation being followed up can be escalated');
     if (await this.hasPendingRequest(organizationId, id)) {
@@ -664,7 +815,7 @@ export class ObligationService {
         from_status: o.status,
         to_status: o.status,
         action: 'REQUEST_ESCALATION',
-        note: note ?? null,
+        note: reason,
         actor_id: userId,
       });
     });

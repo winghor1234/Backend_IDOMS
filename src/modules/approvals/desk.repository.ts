@@ -147,24 +147,6 @@ export class DeskRepository extends BaseRepository {
     return row?.note ?? null;
   }
 
-  /** Active members whose (active) role grants `code` — the deciders of a built-in chain step. */
-  async holdersOf(organizationId: bigint, code: string): Promise<bigint[]> {
-    const rows = await this.db.organizationMember.findMany({
-      where: {
-        organization_id: organizationId,
-        deleted_at: null,
-        status: 'ACTIVE',
-        accepted_at: { not: null },
-        role: {
-          is_active: true,
-          deleted_at: null,
-          permissions: { some: { deleted_at: null, permission: { code } } },
-        },
-      },
-      select: { user_id: true },
-    });
-    return rows.map((r) => r.user_id);
-  }
 }
 
 export const deskRepository = new DeskRepository();

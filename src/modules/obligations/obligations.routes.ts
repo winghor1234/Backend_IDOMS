@@ -5,18 +5,20 @@ import { authGuard, requireAnyPermission, requirePermission, validate } from '@/
 import { obligationsController } from '@/modules/obligations/obligations.controller';
 import {
   addDocumentSchema,
-  cancelSchema,
   createObligationSchema,
   decisionSchema,
   documentParams,
   exportObligationsQuery,
+  followUpSchema,
   listObligationsQuery,
   obligationSummaryQuery,
   noteSchema,
   objectionSchema,
   obligationIdParam,
+  reasonSchema,
   returnSchema,
   updateObligationSchema,
+  defaultTermsQuery,
 } from '@/modules/obligations/obligation.schema';
 import { recordPaymentSchema } from '@/modules/payments/payment.schema';
 
@@ -38,6 +40,7 @@ const byId = validate({ params: obligationIdParam });
 obligationsRoutes.get('/', ...read, validate({ query: listObligationsQuery }), asyncHandler(obligationsController.list));
 // Literal path BEFORE `/:id`.
 obligationsRoutes.get('/types', ...read, asyncHandler(obligationsController.types));
+obligationsRoutes.get('/default-terms', ...read, validate({ query: defaultTermsQuery }), asyncHandler(obligationsController.defaultTerms));
 obligationsRoutes.get('/stats', ...read, asyncHandler(obligationsController.stats));
 obligationsRoutes.get('/summary', ...read, validate({ query: obligationSummaryQuery }), asyncHandler(obligationsController.summary));
 obligationsRoutes.get(
@@ -64,7 +67,7 @@ obligationsRoutes.post(
 obligationsRoutes.post(
   '/:id/withdraw',
   ...manage,
-  validate({ params: obligationIdParam, body: cancelSchema }),
+  validate({ params: obligationIdParam, body: reasonSchema }),
   asyncHandler(obligationsController.withdraw),
 );
 obligationsRoutes.post(
@@ -106,8 +109,14 @@ obligationsRoutes.post(
 obligationsRoutes.post(
   '/:id/escalate',
   ...manage,
-  validate({ params: obligationIdParam, body: noteSchema }),
+  validate({ params: obligationIdParam, body: reasonSchema }),
   asyncHandler(obligationsController.escalate),
+);
+obligationsRoutes.post(
+  '/:id/follow-ups',
+  ...manage,
+  validate({ params: obligationIdParam, body: followUpSchema }),
+  asyncHandler(obligationsController.followUp),
 );
 obligationsRoutes.post(
   '/:id/payment',
@@ -125,6 +134,6 @@ obligationsRoutes.post(
 obligationsRoutes.post(
   '/:id/cancel',
   ...manage,
-  validate({ params: obligationIdParam, body: cancelSchema }),
+  validate({ params: obligationIdParam, body: reasonSchema }),
   asyncHandler(obligationsController.cancel),
 );

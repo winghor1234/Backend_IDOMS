@@ -1,10 +1,12 @@
 import type { StageKind } from '@/generated/prisma/client';
 
-/**
- * Request types whose chain an administrator can configure. Staff are invited (no self sign-up),
- * so the design's "usr" tab is not offered.
- */
-export const WORKFLOW_TYPES = ['PROJECT_REGISTER', 'OBLIGATION_ISSUE', 'ESCALATION', 'OBJECTION'] as const;
+/** Request types whose chain an administrator can configure. */
+export const WORKFLOW_TYPES = [
+  'PROJECT_REGISTER',
+  'OBLIGATION_ISSUE',
+  'ESCALATION',
+  'OBJECTION',
+] as const;
 export type WorkflowType = (typeof WORKFLOW_TYPES)[number];
 
 export const STAGE_KINDS = ['REVIEW', 'APPROVE', 'ACKNOWLEDGE'] as const;

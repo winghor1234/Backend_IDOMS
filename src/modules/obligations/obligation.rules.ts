@@ -36,6 +36,16 @@ export const OPEN: readonly ObligationStatus[] = ['NOTIFIED', 'COLLECTING', 'ESC
 
 export const isEditable = (s: ObligationStatus): boolean => EDITABLE.includes(s);
 
+/**
+ * Why "ບັນທຶກການຕິດຕາມ" is refused (null = allowed): only on the chase list (`TRACKED`), and the
+ * next follow-up, when set, may not lie in the past. Dates are `@db.Date` UTC midnights.
+ */
+export function followUpBlock(status: ObligationStatus, nextFollowUp: Date | undefined, today: Date): 'status' | 'past_date' | null {
+  if (!TRACKED.includes(status)) return 'status';
+  if (nextFollowUp && nextFollowUp < today) return 'past_date';
+  return null;
+}
+
 /** Past its due date and not yet settled. */
 export function isOverdue(status: ObligationStatus, dueDate: Date, today = new Date()): boolean {
   const day = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
@@ -84,10 +94,24 @@ export const cycleAmount = (perMonth: bigint, frequency: Frequency): bigint =>
 export const periodKeyOf = (d: Date): string =>
   `${String(d.getUTCFullYear()).slice(2)}${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 
+/**
+ * ຄຳຮ້ອງເລື່ອນ / ຜ່ອນຜັນ (design `Per`): requests that only move the due date — ຂໍຕໍ່ເວລາ,
+ * ຂໍຜ່ອນຜັນ (pay in parts, the last one on the new date) and ຂໍເລື່ອນຊຳລະ.
+ */
+export const EXTENSION_TYPES = ['EXTENSION', 'INSTALLMENT', 'DEFERRAL'] as const satisfies readonly ObjectionType[];
+export const isExtensionType = (t: ObjectionType): boolean => (EXTENSION_TYPES as readonly ObjectionType[]).includes(t);
+/** How many parts ຂໍຜ່ອນຜັນ may split into. */
+export const INSTALLMENT_PARTS = [2, 3, 4, 6] as const;
+
+/** Why the new due date of an extension request is refused (null = fine): it must come after the current one. */
+export function newDueProblem(newDue: Date, currentDue: Date): string | null {
+  return newDue > currentDue ? null : 'The new due date must be after the current due date';
+}
+
 /** What an approved objection takes off: a waiver the whole balance, an extension nothing, otherwise the request (capped). */
 export function objectionTakeOff(type: ObjectionType, requested: bigint | null, balance: bigint): bigint {
   if (type === 'WAIVER') return balance;
-  if (type === 'EXTENSION') return 0n;
+  if (isExtensionType(type)) return 0n;
   const asked = requested ?? 0n;
   return asked > balance ? balance : asked;
 }

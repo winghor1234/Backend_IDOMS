@@ -24,7 +24,7 @@ describe('buildMemberListWhere', () => {
     });
   });
 
-  it('PENDING filters to not-yet-accepted members and adds no status/user filter', () => {
+  it('PENDING filters to not-yet-accepted members', () => {
     const and = andOf(buildMemberListWhere(ORG, { status: 'PENDING' }, notDeleted));
     expect(and).toContainEqual({ accepted_at: null });
     expect(and).toHaveLength(1);

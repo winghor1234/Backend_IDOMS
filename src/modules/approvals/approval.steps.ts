@@ -55,7 +55,7 @@ export function stepsFromStages(
 
 /** The built-in chain (`ApprovalRule` rows or `DEFAULT_RULES`), each step timed too. */
 export function builtinSteps(
-  rules: ReadonlyArray<{ step_no: number; role: StepRole; department: Department; sla_days?: number | null }>,
+  rules: ReadonlyArray<{ step_no: number; role: StepRole; department: Department | null; sla_days?: number | null }>,
   now: Date,
 ): NewStep[] {
   return openFirst(

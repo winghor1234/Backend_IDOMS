@@ -109,7 +109,7 @@ export class DeskService {
   /** Built-in chain: everyone whose role grants the step's permission. */
   private deciders(organizationId: bigint, type: ApprovalType, role: StepRole): Promise<bigint[]> {
     const code = STEP_PERMISSIONS[type]?.[role];
-    return code ? this.repo.holdersOf(organizationId, code) : Promise.resolve([]);
+    return code ? this.requests.holdersOf(organizationId, code) : Promise.resolve([]);
   }
 
   private async comments(requestId: bigint): Promise<ApprovalCommentView[]> {

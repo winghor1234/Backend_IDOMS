@@ -3,14 +3,31 @@ import { BaseRepository } from '@/infra/prisma';
 import { orderByOf, type SortOrder } from '@/common/utils/sorting';
 import type { OBLIGATION_SORT_FIELDS } from './obligation.schema';
 
+/** The company's primary contact — who tracking calls (section 3). */
+const primaryContact = {
+  where: { is_primary: true, deleted_at: null },
+  take: 1,
+  select: { full_name: true, phone: true },
+} satisfies Prisma.Company$contactsArgs;
+
 const listInclude = {
-  project: { select: { id: true, code: true, name: true, sector: true, province: true, company: { select: { id: true, name: true, tin: true } } } },
+  project: {
+    select: {
+      id: true,
+      code: true,
+      name: true,
+      sector: true,
+      province: true,
+      company: { select: { id: true, name: true, tin: true, contacts: primaryContact } },
+    },
+  },
   obligation_type: { select: { id: true, code: true, name: true, frequency: true } },
 } satisfies Prisma.ObligationInclude;
 
 const detailInclude = {
   ...listInclude,
   history: { orderBy: { created_at: 'desc' } },
+  collection: { orderBy: { contacted_at: 'desc' } },
   documents: { where: { deleted_at: null }, orderBy: { id: 'asc' } },
   objections: { orderBy: { id: 'desc' } },
   certificates: {
@@ -184,6 +201,14 @@ export class ObligationRepository extends BaseRepository {
     return this.db.objection.create({ data });
   }
 
+  /** An extension request still in DRAFT, with how many files it carries. */
+  findDraftObjection(organizationId: bigint, id: bigint) {
+    return this.db.objection.findFirst({
+      where: { id, organization_id: organizationId, status: 'DRAFT' },
+      include: { _count: { select: { documents: { where: { deleted_at: null } } } } },
+    });
+  }
+
   /** The request waiting for a decision, if any. */
   findPendingObjection(obligationId: bigint) {
     return this.db.objection.findFirst({ where: { obligation_id: obligationId, status: 'PENDING' }, orderBy: { id: 'desc' } });
@@ -193,6 +218,24 @@ export class ObligationRepository extends BaseRepository {
     return this.db.objection.update({ where: { id }, data });
   }
 
+  addFollowUp(data: Prisma.CollectionActionUncheckedCreateInput) {
+    return this.db.collectionAction.create({ data });
+  }
+
+  /** Per obligation: how many follow-ups, and the latest one (the chase list's "last contact"). */
+  async followUpTotals(obligationIds: readonly bigint[]) {
+    const where = { obligation_id: { in: [...obligationIds] } };
+    const [counts, latest] = await Promise.all([
+      this.db.collectionAction.groupBy({ by: ['obligation_id'], where, _count: { _all: true } }),
+      this.db.collectionAction.findMany({
+        where,
+        orderBy: [{ obligation_id: 'asc' }, { contacted_at: 'desc' }],
+        distinct: ['obligation_id'],
+      }),
+    ]);
+    return { counts, latest };
+  }
+
   addHistory(data: Prisma.ObligationStatusHistoryUncheckedCreateInput) {
     return this.db.obligationStatusHistory.create({ data });
   }
@@ -200,7 +243,7 @@ export class ObligationRepository extends BaseRepository {
   findProject(organizationId: bigint, id: bigint) {
     return this.db.project.findFirst({
       where: { id, organization_id: organizationId, deleted_at: null },
-      select: { id: true, code: true, name: true, status: true, company: { select: { name: true } } },
+      select: { id: true, code: true, name: true, status: true, sector: true, company: { select: { name: true } } },
     });
   }
 
@@ -249,7 +292,7 @@ export class ObligationRepository extends BaseRepository {
         end_date: true,
         last_generated_to: true,
         obligation_type: { select: { default_due_day: true } },
-        project: { select: { company: { select: { name: true } } } },
+        project: { select: { sector: true, company: { select: { name: true } } } },
       },
     });
   }

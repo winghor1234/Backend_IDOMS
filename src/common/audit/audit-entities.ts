@@ -19,6 +19,8 @@ export const AUDIT_ENTITY = {
   GEO_AREA: 'geo_area',
   BRANCH: 'branch',
   APPROVAL_WORKFLOW: 'approval_workflow',
+  PERIOD_PLAN: 'period_plan',
+  PAYMENT_PERIOD: 'payment_period',
 
   // One outbound email or WhatsApp message. Audited only for the platform console's Retry —
   // sending is machine-driven and far too voluminous to record, but a STAFFER deciding to
@@ -40,6 +42,7 @@ const ENTITY_ROUTES: Partial<Record<AuditEntity, string>> = {
   [AUDIT_ENTITY.OBLIGATION]: '/obligations/:id',
   [AUDIT_ENTITY.PAYMENT]: '/finance',
   [AUDIT_ENTITY.CERTIFICATE]: '/certificates/:id',
+  [AUDIT_ENTITY.PAYMENT_PERIOD]: '/periods/:id',
 };
 
 /** The portal path for a record, or null when this type has no page of its own. */

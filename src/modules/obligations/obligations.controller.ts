@@ -5,10 +5,12 @@ import { idOf } from '@/common/http/params';
 import { obligationService } from '@/modules/obligations/obligation.service';
 import { sendXlsx } from '@/common/utils/xlsx';
 import { obligationDocumentService } from '@/modules/obligations/obligation-document.service';
+import { obligationFollowUpService } from '@/modules/obligations/obligation-follow-up.service';
 import type {
   ExportObligationsQuery,
   ListObligationsQuery,
   ObligationFilters,
+  DefaultTermsQuery,
 } from '@/modules/obligations/obligation.schema';
 import { paymentService } from '@/modules/payments/payment.service';
 
@@ -55,6 +57,12 @@ export const obligationsController = {
     res.json(await obligationService.types(orgOf(req)));
   },
 
+  /** GET /obligations/default-terms */
+  async defaultTerms(req: Request, res: Response): Promise<void> {
+    const q = queryOf<DefaultTermsQuery>(req);
+    res.json(await obligationService.defaultTerms(orgOf(req), q.project_id, q.obligation_type_id));
+  },
+
   /** GET /obligations/:id */
   async get(req: Request, res: Response): Promise<void> {
     res.json(await obligationService.get(orgOf(req), idOf(req, 'id')));
@@ -95,9 +103,14 @@ export const obligationsController = {
     res.json(await obligationService.startCollecting(orgOf(req), userOf(req), idOf(req, 'id'), req.body?.note));
   },
 
-  /** POST /obligations/:id/escalate — ask approval for ທວງຂັ້ນສູງ. */
+  /** POST /obligations/:id/escalate — ask approval for ທວງຂັ້ນສູງ (reason required). */
   async escalate(req: Request, res: Response): Promise<void> {
-    res.json(await obligationService.requestEscalation(orgOf(req), userOf(req), idOf(req, 'id'), req.body?.note));
+    res.json(await obligationService.requestEscalation(orgOf(req), userOf(req), idOf(req, 'id'), req.body.reason));
+  },
+
+  /** POST /obligations/:id/follow-ups — "ບັນທຶກການຕິດຕາມ". */
+  async followUp(req: Request, res: Response): Promise<void> {
+    res.status(201).json(await obligationFollowUpService.record(orgOf(req), userOf(req), idOf(req, 'id'), req.body));
   },
 
   /** POST /obligations/:id/payment — "ບັນທຶກການຊຳລະ" (→ VERIFYING); answers with the obligation. */

@@ -61,6 +61,7 @@ export const INSPECTION_CODES = [
   'geo.manage', // ພູມສາດ — add / edit / deactivate / delete areas (administrator; everyone reads)
   'branches.manage', // ສາຂາ — branches + branch heads (administrator; everyone reads the picker)
   'approvals.workflow.manage', // ຂັ້ນຕອນອະນຸມັດ — edit + publish approval workflows (administrator; everyone reads)
+  'periods.manage', // ງວດ ແລະກຳນົດຊຳລະ — create / edit / publish / close period plans (administrator; everyone reads)
 ];
 
 const CATALOG = definePermissionCatalog({

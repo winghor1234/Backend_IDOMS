@@ -1,3 +1,4 @@
+import { type PeriodService, periodService } from '@/modules/periods/period.service';
 import { logger } from '@/config/logger';
 import { formatDocumentNo, nextDocumentNo } from '@/common/sequence/document-number';
 import { todayUtc } from '@/common/utils/date-only';
@@ -20,6 +21,7 @@ export class ObligationGenerator {
   constructor(
     private readonly repo: ObligationRepository = obligationRepository,
     private readonly staff: ReminderRepository = reminderRepository,
+    private readonly periods: Pick<PeriodService, 'dueFor'> = periodService,
   ) {}
 
   /** Create every cycle that has begun by `now`. Returns how many were created. */
@@ -43,7 +45,10 @@ export class ObligationGenerator {
     let last = s.last_generated_to;
     let created = 0;
     for (let start = dayAfter(last); start <= today && (!s.end_date || start <= s.end_date); start = dayAfter(last)) {
-      const cycle = cycleFrom(start, s.frequency, dueDay);
+      const planned = cycleFrom(start, s.frequency, dueDay);
+      // An active period of the department sets the due date; otherwise the project's own schedule.
+      const set = await this.periods.dueFor(s.organization_id, s.project.sector, s.frequency, planned.start);
+      const cycle = set ? { ...planned, due: set.due } : planned;
       const from = last;
       const ob = await withTransaction(async (tx) => {
         const repo = this.repo.withDb(tx);

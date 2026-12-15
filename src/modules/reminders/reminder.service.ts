@@ -14,14 +14,18 @@ import {
 } from '@/modules/reminders/reminder.repository';
 import {
   buildMessage,
+  channelsAt,
   channelsFrom,
   currentOffset,
   daysUntil,
-  offsetsFor,
+  isSendingTime,
+  pointsFor,
   REMINDABLE,
   type ReminderMessage,
   toHtml,
 } from '@/modules/reminders/reminder.rules';
+import type { RuleSetting } from '@/modules/reminders/reminder-settings.rules';
+import { type ReminderSettingsService, reminderSettingsService } from '@/modules/reminders/reminder-settings.service';
 
 /** The in-app "recipient" — every staff member who handles obligations in the org. */
 const STAFF = 'staff';
@@ -53,20 +57,29 @@ interface Settings {
 
 
 export class ReminderService {
-  constructor(private readonly repo: ReminderRepository = reminderRepository) {}
+  constructor(
+    private readonly repo: ReminderRepository = reminderRepository,
+    private readonly settings: Pick<ReminderSettingsService, 'rulesFor'> = reminderSettingsService,
+  ) {}
 
+  /** Scheduled runs send from 08:00 Lao time; "ກວດດຽວນີ້" on one obligation sends at any hour. */
   async run(opts: { now?: Date; obligationId?: bigint } = {}): Promise<ReminderRunResult> {
-    const today = todayUtc(opts.now);
+    const now = opts.now ?? new Date();
+    if (!opts.obligationId && !isSendingTime(now)) return { checked: 0, sent: 0, skipped: 0, failed: 0 };
+    const today = todayUtc(now);
     const rows = await this.repo.candidates(REMINDABLE, opts.obligationId);
     const result: ReminderRunResult = { checked: rows.length, sent: 0, skipped: 0, failed: 0 };
     const staffCache = new Map<string, bigint[]>();
+    const rulesCache = new Map<string, RuleSetting[]>();
 
     for (const o of rows) {
       const settings = ((o.schedule?.calc_params ?? o.project.schedules[0]?.calc_params) ?? {}) as Settings;
       const days = daysUntil(o.due_date, today);
       if (days < 0 && !o.overdue_at) await this.repo.markOverdue(o.id, new Date());
-      const offset = currentOffset(days, offsetsFor(settings.notify_days));
-      if (offset === null) continue;
+      const rules = await this.rulesOf(o.organization_id, rulesCache);
+      const offset = currentOffset(days, pointsFor(rules, settings.notify_days));
+      const rule = rules.find((r) => r.offset_days === offset);
+      if (offset === null || !rule) continue;
 
       const msg = buildMessage({
         code: o.code,
@@ -75,8 +88,8 @@ export class ReminderService {
         balance: o.balance,
         due: o.due_date,
         daysToDue: days,
-      });
-      for (const channel of channelsFrom(settings.notify_channels)) {
+      }, rule.template_code);
+      for (const channel of channelsAt(channelsFrom(settings.notify_channels), rule.channels)) {
         for (const to of this.recipients(o, channel)) {
           const claimed = await this.repo.claim({
             organization_id: o.organization_id,
@@ -97,6 +110,13 @@ export class ReminderService {
     }
     if (result.sent || result.failed) logger.info(result, 'obligation reminders');
     return result;
+  }
+
+  private async rulesOf(organizationId: bigint, cache: Map<string, RuleSetting[]>): Promise<RuleSetting[]> {
+    const key = organizationId.toString();
+    const rules = cache.get(key) ?? (await this.settings.rulesFor(organizationId));
+    cache.set(key, rules);
+    return rules;
   }
 
   /** Who a channel goes to: the contacts' addresses (deduplicated), or NOBODY to log the gap. */

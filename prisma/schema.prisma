@@ -51,7 +51,6 @@ enum AuditAction {
   SETTING_CHANGE
 }
 
-
 enum AuditSeverity {
   INFO
   NOTICE
@@ -122,7 +121,7 @@ model MfaRecoveryCode {
 }
 
 model WebAuthnCredential {
-  id BigInt @id @default(autoincrement())
+  id            BigInt   @id @default(autoincrement())
   user_id       BigInt
   credential_id String   @unique
   public_key    String
@@ -141,7 +140,7 @@ model WebAuthnCredential {
 }
 
 model WebAuthnChallenge {
-  id BigInt @id @default(autoincrement())
+  id             BigInt   @id @default(autoincrement())
   challenge_hash String   @unique
   purpose        String   @db.VarChar(16)
   user_id        BigInt?
@@ -230,17 +229,17 @@ model Organization {
   vat_rate_bps        Int     @default(0)
   prices_include_vat  Boolean @default(true)
 
-  business_legal_name String?
-  vat_id              String?
-  billing_email       String?
-  support_tier        String?
-  billing_address     String?
-  status               OrganizationStatus @default(ACTIVE)
-  status_reason        String?
-  status_changed_at    DateTime?
-  status_changed_by_id BigInt? // staff user id; scalar by convention, no relation
+  business_legal_name   String?
+  vat_id                String?
+  billing_email         String?
+  support_tier          String?
+  billing_address       String?
+  status                OrganizationStatus @default(ACTIVE)
+  status_reason         String?
+  status_changed_at     DateTime?
+  status_changed_by_id  BigInt? // staff user id; scalar by convention, no relation
   deletion_scheduled_at DateTime?
-  settings              Json?     @default("{}")
+  settings              Json?              @default("{}")
 
   created_at DateTime  @default(now())
   updated_at DateTime  @default(now()) @updatedAt
@@ -258,12 +257,12 @@ model Organization {
 }
 
 model OrganizationMember {
-  id                    BigInt    @id @default(autoincrement())
+  id                    BigInt       @id @default(autoincrement())
   user_id               BigInt
   organization_id       BigInt
   role_id               BigInt?
-  is_owner              Boolean   @default(false)
-  invited_at            DateTime  @default(now())
+  is_owner              Boolean      @default(false)
+  invited_at            DateTime     @default(now())
   invited_by_id         BigInt?
   invitation_expires_at DateTime?
   invitation_token_hash String?
@@ -273,24 +272,24 @@ model OrganizationMember {
   staff_title           String?
   staff_note            String?
   barcode               String?
-  badge_token           String?   @unique
-  badge_expiry_mode     String    @default("NONE") // NONE | EXPIRE_AT
+  badge_token           String?      @unique
+  badge_expiry_mode     String       @default("NONE") // NONE | EXPIRE_AT
   badge_expires_at      DateTime?
   badge_generated_at    DateTime?
-  status        MemberStatus @default(ACTIVE)
-  status_reason String?
+  status                MemberStatus @default(ACTIVE)
+  status_reason         String?
   /// Work unit (ໜ່ວຍງານ): TRACKING | INSPECTION | FINANCE | OFFICE — a label on the account, not a permission.
-  unit          String?      @db.VarChar(20)
+  unit                  String?      @db.VarChar(20)
   /// ສາຂາ the member belongs to (a label: everyone still sees every branch's data).
-  branch_id     BigInt?
-  created_at DateTime  @default(now())
-  updated_at DateTime  @default(now()) @updatedAt
-  deleted_at DateTime?
-  user         User         @relation(fields: [user_id], references: [id], onDelete: Cascade)
-  organization Organization @relation(fields: [organization_id], references: [id], onDelete: Cascade)
-  role         Role?        @relation(fields: [role_id], references: [id], onDelete: Restrict)
-  invited_by   User?        @relation("InvitedBy", fields: [invited_by_id], references: [id], onDelete: SetNull)
-  branch       Branch?      @relation(fields: [branch_id], references: [id], onDelete: Restrict)
+  branch_id             BigInt?
+  created_at            DateTime     @default(now())
+  updated_at            DateTime     @default(now()) @updatedAt
+  deleted_at            DateTime?
+  user                  User         @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  organization          Organization @relation(fields: [organization_id], references: [id], onDelete: Cascade)
+  role                  Role?        @relation(fields: [role_id], references: [id], onDelete: Restrict)
+  invited_by            User?        @relation("InvitedBy", fields: [invited_by_id], references: [id], onDelete: SetNull)
+  branch                Branch?      @relation(fields: [branch_id], references: [id], onDelete: Restrict)
 
   @@unique([user_id, organization_id])
   @@unique([organization_id, barcode])
@@ -329,16 +328,16 @@ model Permission {
 
 model Role {
   // organization_id null = global system role; set = custom role owned by that org.
-  id              BigInt  @id @default(autoincrement())
+  id              BigInt                  @id @default(autoincrement())
   organization_id BigInt?
   name            String
   description     String?
-  is_system       Boolean @default(false)
-  is_active       Boolean @default(true)
-  created_at DateTime  @default(now())
-  updated_at DateTime  @default(now()) @updatedAt
-  deleted_at DateTime?
-  deleted_by BigInt? // null for rows deleted before Trash shipped
+  is_system       Boolean                 @default(false)
+  is_active       Boolean                 @default(true)
+  created_at      DateTime                @default(now())
+  updated_at      DateTime                @default(now()) @updatedAt
+  deleted_at      DateTime?
+  deleted_by      BigInt? // null for rows deleted before Trash shipped
   permissions     RolePermission[]
   members         OrganizationMember[]
   approval_stages ApprovalWorkflowStage[]
@@ -352,9 +351,9 @@ model Role {
 model RolePermission {
   role_id       BigInt
   permission_id BigInt
-  created_at DateTime  @default(now())
-  updated_at DateTime  @default(now()) @updatedAt
-  deleted_at DateTime?
+  created_at    DateTime  @default(now())
+  updated_at    DateTime  @default(now()) @updatedAt
+  deleted_at    DateTime?
 
   role       Role       @relation(fields: [role_id], references: [id], onDelete: Cascade)
   permission Permission @relation(fields: [permission_id], references: [id], onDelete: Cascade)
@@ -429,9 +428,8 @@ model NotificationPreference {
   @@map("notification_preference")
 }
 
-
 model AuditLog {
-  id              BigInt  @id @default(autoincrement())
+  id              BigInt         @id @default(autoincrement())
   organization_id BigInt?
   branch_id       BigInt? // which branch the change belongs to; drives branch scope on read
   actor_type      AuditActorType @default(USER)
@@ -443,35 +441,34 @@ model AuditLog {
   is_staff_action Boolean        @default(false)
 
   // ── What ────────────────────────────────────────────────────────────────────
-  action       AuditAction
-  severity     AuditSeverity @default(INFO)
-  entity_type  String // registry key, e.g. "org_currency"
-  entity_id    String? // polymorphic across entity types, so String not BigInt
-  entity_label String? // "Thai Baht" as it read at the time — survives rename + delete
+  action         AuditAction
+  severity       AuditSeverity @default(INFO)
+  entity_type    String // registry key, e.g. "org_currency"
+  entity_id      String? // polymorphic across entity types, so String not BigInt
+  entity_label   String? // "Thai Baht" as it read at the time — survives rename + delete
   summary_key    String?
   summary_params Json?
-  changes   Json?
-  old_value Json?
-  new_value Json?
-  is_reversible Boolean @default(false)
+  changes        Json?
+  old_value      Json?
+  new_value      Json?
+  is_reversible  Boolean       @default(false)
   // ── Request context ─────────────────────────────────────────────────────────
-  request_id    String? // correlation id (X-Request-Id / randomUUID), NOT an entity FK
-  ip            String?
-  user_agent    String?
-  http_method   String?
-  endpoint_path String?
-  status_code   Int?
-  duration_ms   Int?
+  request_id     String? // correlation id (X-Request-Id / randomUUID), NOT an entity FK
+  ip             String?
+  user_agent     String?
+  http_method    String?
+  endpoint_path  String?
+  status_code    Int?
+  duration_ms    Int?
 
-
-  device_label String? @db.VarChar(96) // "Chrome 141 on macOS 15"
-  device_type  String? @db.VarChar(16) // desktop | mobile | tablet | tv | bot | unknown
-  country_code String? @db.VarChar(2)
-  region       String? @db.VarChar(96)
-  city         String? @db.VarChar(96)
-  client_app     String? @db.VarChar(48)
-  client_version String? @db.VarChar(32)
-  created_at DateTime @default(now())
+  device_label   String?  @db.VarChar(96) // "Chrome 141 on macOS 15"
+  device_type    String?  @db.VarChar(16) // desktop | mobile | tablet | tv | bot | unknown
+  country_code   String?  @db.VarChar(2)
+  region         String?  @db.VarChar(96)
+  city           String?  @db.VarChar(96)
+  client_app     String?  @db.VarChar(48)
+  client_version String?  @db.VarChar(32)
+  created_at     DateTime @default(now())
 
   @@index([organization_id, created_at])
   @@index([organization_id, action, created_at])
@@ -514,19 +511,19 @@ model ApiKey {
 // ─── Usage metering (storage / email / API) ──────────────────────────────────
 
 model NotificationOutbox {
-  id              BigInt  @id @default(autoincrement())
-  message_id      String  @unique @db.Uuid
-  channel         String  @db.VarChar(16)
-  type            String  @db.VarChar(64)
-  payload         Json?
-  status          String  @default("PENDING") @db.VarChar(16)
-  attempts        Int     @default(0)
-  last_error      String? @db.VarChar(1000)
-  organization_id BigInt?
-  user_id         BigInt?
-  request_id      String? @db.VarChar(64)
-  locale          String  @default("en") @db.VarChar(8)
-  time_zone       String? @db.VarChar(64)
+  id                   BigInt    @id @default(autoincrement())
+  message_id           String    @unique @db.Uuid
+  channel              String    @db.VarChar(16)
+  type                 String    @db.VarChar(64)
+  payload              Json?
+  status               String    @default("PENDING") @db.VarChar(16)
+  attempts             Int       @default(0)
+  last_error           String?   @db.VarChar(1000)
+  organization_id      BigInt?
+  user_id              BigInt?
+  request_id           String?   @db.VarChar(64)
+  locale               String    @default("en") @db.VarChar(8)
+  time_zone            String?   @db.VarChar(64)
   recipient            String?   @db.VarChar(320)
   recipient_count      Int       @default(1)
   sender               String?   @db.VarChar(320)
@@ -567,6 +564,7 @@ model NotificationAttempt {
   error_message       String?  @db.VarChar(1000)
   error_permanent     Boolean?
   created_at          DateTime @default(now())
+
   @@unique([message_id, attempt_no])
   @@index([message_id, created_at])
   @@map("notification_attempt")
@@ -574,8 +572,8 @@ model NotificationAttempt {
 
 /// ─────────────────────────────────────────────────────────────────────────────────────
 model PlatformNotifyConfig {
-  id        BigInt  @id @default(autoincrement())
-  singleton Boolean @default(true)
+  id                     BigInt   @id @default(autoincrement())
+  singleton              Boolean  @default(true)
   // ── Email ───────────────────────────────────────────────────────────────────
   email_enabled          Boolean  @default(false)
   email_provider         String?  @db.VarChar(16)
@@ -607,17 +605,17 @@ model PlatformNotifyConfig {
   @@map("platform_notify_config")
 }
 
-
 model PlatformWhatsappDestination {
-  id BigInt @id @default(autoincrement())
-  key     String  @unique @db.VarChar(64)
-  label   String  @db.VarChar(120)
-  jid     String  @db.VarChar(64)
-  enabled Boolean @default(true)
-  note    String? @db.VarChar(500)
+  id         BigInt    @id @default(autoincrement())
+  key        String    @unique @db.VarChar(64)
+  label      String    @db.VarChar(120)
+  jid        String    @db.VarChar(64)
+  enabled    Boolean   @default(true)
+  note       String?   @db.VarChar(500)
   created_at DateTime  @default(now())
   updated_at DateTime  @default(now()) @updatedAt
   deleted_at DateTime?
+
   @@index([enabled])
   @@map("platform_whatsapp_destination")
 }
@@ -661,7 +659,6 @@ enum Frequency {
   ONE_TIME
 }
 
-
 enum ObligationStatus {
   DRAFT
   REVIEW
@@ -693,10 +690,14 @@ enum ObjectionType {
   OBJECTION // disputes the amount / the obligation
   WAIVER // ຜ່ອນຜັນ — full waiver
   REDUCTION // ຫຼຸດຍອດ
-  EXTENSION // extend due date
+  EXTENSION // ຂໍຕໍ່ເວລາ — move the due date
+  INSTALLMENT // ຂໍຜ່ອນຜັນ — pay in parts, the last one on the new due date
+  DEFERRAL // ຂໍເລື່ອນຊຳລະ — pause payment until the new due date
 }
 
 enum RequestStatus {
+  /// Objections only: an extension request saved before it is sent for approval.
+  DRAFT
   PENDING
   APPROVED
   REJECTED
@@ -721,6 +722,8 @@ enum StepRole {
 
 enum CollectionActionType {
   PHONE_CALL
+  SMS
+  EMAIL
   LETTER
   SITE_VISIT
   NOTICE
@@ -949,7 +952,6 @@ model ObligationType {
   @@map("obligation_type")
 }
 
-
 model ObligationSchedule {
   id                 BigInt    @id @default(autoincrement())
   organization_id    BigInt
@@ -982,7 +984,6 @@ model ObligationSchedule {
   @@index([project_id])
   @@map("obligation_schedule")
 }
-
 
 model Obligation {
   id                 BigInt            @id @default(autoincrement())
@@ -1105,11 +1106,20 @@ model Objection {
   id               BigInt        @id @default(autoincrement())
   organization_id  BigInt
   obligation_id    BigInt
+  /// EXT-YYMM-NNNN — extension-type requests (EXTENSION / INSTALLMENT / DEFERRAL) filed from Per.
+  code             String?       @db.VarChar(32)
   type             ObjectionType
   reason           String
   requested_amount BigInt?
   approved_amount  BigInt?
-  new_due_date     DateTime?     @db.Date // EXTENSION
+  /// The due date when the request was filed ("ກຳນົດເດີມ" — the obligation's moves on approval).
+  from_due_date    DateTime?     @db.Date
+  new_due_date     DateTime?     @db.Date // EXTENSION / INSTALLMENT / DEFERRAL
+  /// INSTALLMENT: how many parts (2–6); the last one falls on new_due_date.
+  installments     Int?
+  /// The OBJECTION approval request it was sent with (null while DRAFT, and for old rows).
+  approval_id      BigInt?
+  submitted_at     DateTime?
   status           RequestStatus @default(PENDING)
   decision_note    String?
   file_id          BigInt?
@@ -1120,8 +1130,10 @@ model Objection {
   created_at DateTime  @default(now())
   updated_at DateTime  @default(now()) @updatedAt
 
-  obligation Obligation @relation(fields: [obligation_id], references: [id], onDelete: Cascade)
+  obligation Obligation           @relation(fields: [obligation_id], references: [id], onDelete: Cascade)
+  documents  ObligationDocument[]
 
+  @@unique([organization_id, code])
   @@index([obligation_id])
   @@index([organization_id, status])
   @@map("objection")
@@ -1183,7 +1195,6 @@ model Payment {
   @@index([organization_id, bank_id, bank_reference])
   @@map("payment")
 }
-
 
 model PaymentAllocation {
   id            BigInt   @id @default(autoincrement())
@@ -1429,14 +1440,18 @@ model ObligationDocument {
   kind            String  @db.VarChar(40) // code-list key, e.g. "NOTICE", "LETTER"
   title           String?
   file_id         BigInt // → File (Boilerplate)
+  /// Set when the file was attached to an extension request (its letter / evidence).
+  objection_id    BigInt?
 
   created_by BigInt?
   created_at DateTime  @default(now())
   deleted_at DateTime?
 
   obligation Obligation @relation(fields: [obligation_id], references: [id], onDelete: Cascade)
+  objection  Objection? @relation(fields: [objection_id], references: [id], onDelete: SetNull)
 
   @@index([obligation_id, kind])
+  @@index([objection_id])
   @@map("obligation_document")
 }
 
@@ -1472,7 +1487,6 @@ model MessageTemplate {
   updated_at DateTime  @default(now()) @updatedAt
   deleted_at DateTime?
 
-  rules     ReminderRule[]
   reminders ObligationReminder[]
 
   @@unique([organization_id, code, channel])
@@ -1486,15 +1500,14 @@ model ReminderRule {
   event           ReminderEvent
   offset_days     Int // same sign as ObligationReminder: + before, - after
   channels        MessageChannel[]
-  template_id     BigInt?
+  /// Which wording: matches `MessageTemplate.code` (built-in text until the Ntf round adds rows).
+  template_code   String           @db.VarChar(40)
   is_active       Boolean          @default(true)
 
   created_by BigInt?
   updated_by BigInt?
   created_at DateTime @default(now())
   updated_at DateTime @default(now()) @updatedAt
-
-  template MessageTemplate? @relation(fields: [template_id], references: [id], onDelete: SetNull)
 
   @@unique([organization_id, event, offset_days])
   @@map("reminder_rule")
@@ -1646,4 +1659,67 @@ model BranchManager {
   @@id([branch_id, user_id])
   @@index([user_id])
   @@map("branch_manager")
+}
+
+enum PeriodPlanStatus {
+  DRAFT // ບັນທຶກຮ່າງ — its cycles show as drafts and set no due dates
+  ACTIVE // ເປີດໃຊ້ — its cycles set the due date of matching obligations
+}
+
+/// ກຳນົດງວດປະຈຳປີ (design `Per` create / edit): one cycle rule for some sectors and a year.
+/// While ACTIVE it is the single source of the due date for obligations of those sectors
+/// whose cycle it covers; anything it does not cover keeps the project's own schedule.
+model PeriodPlan {
+  id              BigInt           @id @default(autoincrement())
+  organization_id BigInt
+  name            String           @db.VarChar(160)
+  fiscal_year     Int
+  frequency       Frequency // MONTHLY | QUARTERLY | YEARLY
+  /// Due on this day of the cycle's last month (YEARLY uses `annual_deadline`).
+  due_day         Int
+  /// Counted as overdue only after due date + this many days.
+  grace_days      Int              @default(0)
+  annual_deadline DateTime         @db.Date
+  sectors         Sector[]
+  /// Reminder lead times shown for its cycles (days before the due date).
+  advance_days    Int[]
+  status          PeriodPlanStatus @default(DRAFT)
+  published_at    DateTime?
+  published_by    BigInt?
+
+  created_by BigInt?
+  updated_by BigInt?
+  created_at DateTime  @default(now())
+  updated_at DateTime  @default(now()) @updatedAt
+  deleted_at DateTime?
+
+  cycles PaymentPeriod[]
+
+  @@index([organization_id, fiscal_year, status])
+  @@map("period_plan")
+}
+
+/// ງວດ — one cycle of a plan (PRD-YYMM-NNNN), the rows of the period list.
+model PaymentPeriod {
+  id              BigInt    @id @default(autoincrement())
+  organization_id BigInt
+  plan_id         BigInt
+  code            String    @db.VarChar(32)
+  name            String    @db.VarChar(160)
+  period_start    DateTime  @db.Date
+  period_end      DateTime  @db.Date
+  due_date        DateTime  @db.Date
+  /// "ປິດງວດ" — unpaid obligations stay in collection.
+  closed_at       DateTime?
+  closed_by       BigInt?
+
+  created_at DateTime @default(now())
+  updated_at DateTime @default(now()) @updatedAt
+
+  plan PeriodPlan @relation(fields: [plan_id], references: [id], onDelete: Cascade)
+
+  @@unique([organization_id, code])
+  @@unique([plan_id, period_start])
+  @@index([organization_id, due_date])
+  @@map("payment_period")
 }

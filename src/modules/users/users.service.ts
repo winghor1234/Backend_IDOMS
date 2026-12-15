@@ -79,6 +79,7 @@ import type {
 } from '@/modules/users/users.types';
 
 
+
 /** The permission that makes a member a user-manager — see the `peer_admin` refusal. */
 const USER_MANAGE = 'platform.users.manage';
 
@@ -250,9 +251,7 @@ export class UsersService {
     avatarCache?: Map<string, string>,
   ): Promise<MemberView[]> {
     const refusals = actor ? await this.refusals(members, actor) : members.map(() => 'self' as const);
-    return Promise.all(
-      members.map((m, i) => withMemberAvatar(toView(m, refusals[i] === null), avatarCache)),
-    );
+    return Promise.all(members.map((m, i) => withMemberAvatar(toView(m, refusals[i] === null), avatarCache)));
   }
 
   private async presentOne(member: MemberWithDetails, actor?: CredentialsActor): Promise<MemberView> {
@@ -450,13 +449,7 @@ export class UsersService {
         throw await this.mapBarcodeConflict(e, organizationId, barcode);
       }
       if (!invite) return this.issuedWithPassword(member);
-      return this.issuedInvite(
-        member,
-        invite.token,
-        invite.expiresAt,
-        sendEmail && input.send_email !== false,
-        scope,
-      );
+      return this.issuedInvite(member, invite.token, invite.expiresAt, sendEmail && input.send_email !== false, scope);
     });
   }
 

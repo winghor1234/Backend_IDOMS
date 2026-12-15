@@ -1,7 +1,10 @@
-import type { ObligationStatus, PaymentStatus, Prisma } from '@/generated/prisma/client';
+import type { ObligationStatus, Prisma } from '@/generated/prisma/client';
+import { AUDIT_ENTITY } from '@/common/audit';
 import { BaseRepository } from '@/infra/prisma';
 import { orderByOf, type SortOrder } from '@/common/utils/sorting';
-import type { PAYMENT_SORT_FIELDS } from './payment.schema';
+import { PAYABLE } from '@/modules/obligations/obligation.rules';
+import { monthRange } from './payment.rules';
+import type { PAYMENT_SORT_FIELDS, PaymentFilters } from './payment.schema';
 
 const paymentInclude = {
   company: { select: { id: true, name: true, tin: true } },
@@ -14,6 +17,13 @@ const paymentInclude = {
           id: true,
           code: true,
           status: true,
+          amount: true,
+          waived_total: true,
+          paid_total: true,
+          balance: true,
+          due_date: true,
+          period_start: true,
+          period_end: true,
           obligation_type: { select: { name: true } },
           project: { select: { id: true, code: true, name: true } },
         },
@@ -38,36 +48,53 @@ const SORT_COLUMNS: Record<PaymentSortField, (o: SortOrder) => Prisma.PaymentOrd
 /** Obligation statuses that still owe money and are not with finance — "ຍັງຄ້າງຊຳລະ". */
 const OUTSTANDING: ObligationStatus[] = ['NOTIFIED', 'COLLECTING', 'ESCALATED', 'OBJECTION'];
 
-/** Payment (+ allocations), banks, and the sums behind the finance KPIs. */
+type ListPage = { sort: PaymentSortField; order: SortOrder; limit: number; offset: number };
+
+/** Payment (+ allocations), banks, and the sums behind the finance pages. */
 export class PaymentRepository extends BaseRepository {
-  list(
-    organizationId: bigint,
-    f: { status?: PaymentStatus; q?: string; sort: PaymentSortField; order: SortOrder; limit: number; offset: number },
-  ) {
-    const where: Prisma.PaymentWhereInput = {
+  /** Every filter but the status (the tabs count across statuses). */
+  private whereOf(organizationId: bigint, f: Omit<PaymentFilters, 'status'>): Prisma.PaymentWhereInput {
+    const month = f.verified_month ? monthRange(f.verified_month) : null;
+    return {
       organization_id: organizationId,
       ...this.notDeleted,
-      ...(f.status ? { status: f.status } : {}),
+      ...(f.channel ? { channel: f.channel } : {}),
+      ...(f.bank ? { bank: { code: f.bank } } : {}),
+      ...(month ? { verified_at: { gte: month.from, lt: month.to } } : {}),
       ...(f.q
         ? {
             OR: [
               { code: { contains: f.q, mode: 'insensitive' } },
               { receipt_no: { contains: f.q, mode: 'insensitive' } },
+              { bank_reference: { contains: f.q, mode: 'insensitive' } },
               { company: { name: { contains: f.q, mode: 'insensitive' } } },
+              { allocations: { some: { obligation: { code: { contains: f.q, mode: 'insensitive' } } } } },
             ],
           }
         : {}),
     };
-    return Promise.all([
+  }
+
+  async list(organizationId: bigint, f: PaymentFilters, page: ListPage) {
+    const base = this.whereOf(organizationId, f);
+    const where = { ...base, ...(f.status ? { status: f.status } : {}) };
+    const [rows, sum, byStatus] = await Promise.all([
       this.db.payment.findMany({
         where,
         include: paymentInclude,
-        orderBy: orderByOf(SORT_COLUMNS, f.sort, f.order),
-        take: f.limit,
-        skip: f.offset,
+        orderBy: orderByOf(SORT_COLUMNS, page.sort, page.order),
+        take: page.limit,
+        skip: page.offset,
       }),
-      this.db.payment.count({ where }),
+      this.db.payment.aggregate({ where, _sum: { amount: true }, _count: { _all: true } }),
+      this.db.payment.groupBy({ by: ['status'], where: base, _count: { _all: true } }),
     ]);
+    return {
+      rows,
+      total: sum._count._all,
+      amount: sum._sum.amount ?? 0n,
+      counts: byStatus.map((r) => ({ status: r.status, count: r._count._all })),
+    };
   }
 
   findInOrg(organizationId: bigint, id: bigint) {
@@ -82,6 +109,59 @@ export class PaymentRepository extends BaseRepository {
     return this.db.payment.findFirst({
       where: { status: 'PENDING_VERIFY', ...this.notDeleted, allocations: { some: { obligation_id: obligationId } } },
       select: { id: true, code: true },
+    });
+  }
+
+  /** A live payment that already used this bank reference (rejected ones do not count). */
+  findByReference(organizationId: bigint, reference: string, exclude?: bigint) {
+    return this.db.payment.findFirst({
+      where: {
+        organization_id: organizationId,
+        ...this.notDeleted,
+        bank_reference: { equals: reference, mode: 'insensitive' },
+        status: { not: 'REJECTED' },
+        ...(exclude ? { id: { not: exclude } } : {}),
+      },
+      select: { id: true, code: true, company: { select: { name: true } } },
+    });
+  }
+
+  /** Obligations a payment may be recorded on: payable, a balance, nothing waiting for a decision. */
+  async payable(organizationId: bigint, q: string | undefined, limit = 50) {
+    const waiting = await this.db.approvalRequest.findMany({
+      where: { organization_id: organizationId, entity_type: 'obligation', status: 'PENDING' },
+      select: { entity_id: true },
+    });
+    return this.db.obligation.findMany({
+      where: {
+        organization_id: organizationId,
+        ...this.notDeleted,
+        status: { in: [...PAYABLE] },
+        balance: { gt: 0 },
+        id: { notIn: waiting.map((w) => w.entity_id) },
+        ...(q
+          ? {
+              OR: [
+                { code: { contains: q, mode: 'insensitive' } },
+                { project: { company: { name: { contains: q, mode: 'insensitive' } } } },
+              ],
+            }
+          : {}),
+      },
+      orderBy: { due_date: 'asc' },
+      take: limit,
+      select: {
+        id: true,
+        code: true,
+        amount: true,
+        balance: true,
+        paid_total: true,
+        due_date: true,
+        period_start: true,
+        period_end: true,
+        obligation_type: { select: { name: true } },
+        project: { select: { company: { select: { name: true } } } },
+      },
     });
   }
 
@@ -107,28 +187,61 @@ export class PaymentRepository extends BaseRepository {
       .then((b) => b.id);
   }
 
-  async summary(organizationId: bigint) {
-    const [byStatus, outstanding] = await Promise.all([
-      this.db.payment.groupBy({
-        by: ['status'],
-        where: { organization_id: organizationId, ...this.notDeleted },
+  async totals(organizationId: bigint, monthStart: Date) {
+    const live = { organization_id: organizationId, ...this.notDeleted };
+    const [waiting, received, receivedMonth, outstanding] = await Promise.all([
+      this.db.payment.aggregate({ where: { ...live, status: 'PENDING_VERIFY' }, _sum: { amount: true }, _count: { _all: true } }),
+      this.db.payment.aggregate({ where: { ...live, status: 'VERIFIED' }, _sum: { amount: true }, _count: { _all: true } }),
+      this.db.payment.aggregate({
+        where: { ...live, status: 'VERIFIED', verified_at: { gte: monthStart } },
         _sum: { amount: true },
         _count: { _all: true },
       }),
       this.db.obligation.aggregate({
-        where: { organization_id: organizationId, ...this.notDeleted, status: { in: OUTSTANDING } },
+        where: { ...live, status: { in: OUTSTANDING } },
         _sum: { balance: true },
         _count: { _all: true },
       }),
     ]);
-    const of = (s: PaymentStatus) => byStatus.find((r) => r.status === s);
-    return {
-      waiting: { amount: of('PENDING_VERIFY')?._sum.amount ?? 0n, count: of('PENDING_VERIFY')?._count._all ?? 0 },
-      received: { amount: of('VERIFIED')?._sum.amount ?? 0n, count: of('VERIFIED')?._count._all ?? 0 },
-      outstanding: { amount: outstanding._sum.balance ?? 0n, count: outstanding._count._all },
-    };
+    const money = (a: { _sum: { amount?: bigint | null; balance?: bigint | null }; _count: { _all: number } }) => ({
+      amount: a._sum.amount ?? a._sum.balance ?? 0n,
+      count: a._count._all,
+    });
+    return { waiting: money(waiting), received: money(received), receivedMonth: money(receivedMonth), outstanding: money(outstanding) };
   }
 
+  /** Payments that can show in the monthly bars since `from` (verified or still waiting). */
+  monthRows(organizationId: bigint, from: Date) {
+    return this.db.payment.findMany({
+      where: {
+        organization_id: organizationId,
+        ...this.notDeleted,
+        OR: [
+          { status: 'VERIFIED', verified_at: { gte: from } },
+          { status: 'PENDING_VERIFY', created_at: { gte: from } },
+        ],
+      },
+      select: { amount: true, status: true, created_at: true, verified_at: true },
+    });
+  }
+
+  /** Open balances with their due date, for "ອາຍຸຍອດຄ້າງ". */
+  openBalances(organizationId: bigint) {
+    return this.db.obligation.findMany({
+      where: { organization_id: organizationId, ...this.notDeleted, status: { in: OUTSTANDING }, balance: { gt: 0 } },
+      select: { balance: true, due_date: true },
+    });
+  }
+
+  /** The payment's audit rows, oldest first — its history card. */
+  auditOf(organizationId: bigint, id: bigint) {
+    return this.db.auditLog.findMany({
+      where: { organization_id: organizationId, entity_type: AUDIT_ENTITY.PAYMENT, entity_id: id.toString() },
+      orderBy: { created_at: 'asc' },
+      take: 50,
+      select: { action: true, changes: true, actor_name: true, created_at: true },
+    });
+  }
 }
 
 export const paymentRepository = new PaymentRepository();

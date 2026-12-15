@@ -3,6 +3,7 @@ import {
   cycleAmount,
   cycleFrom,
   dayAfter,
+  followUpBlock,
   isEditable,
   isOverdue,
   objectionTakeOff,
@@ -70,5 +71,25 @@ describe('obligation rules', () => {
     expect(objectionTakeOff('EXTENSION', 500n, 900n)).toBe(0n);
     expect(objectionTakeOff('REDUCTION', 300n, 900n)).toBe(300n);
     expect(objectionTakeOff('OBJECTION', 5_000n, 900n)).toBe(900n);
+  });
+});
+
+describe('followUpBlock', () => {
+  const today = new Date('2026-12-14T00:00:00Z');
+
+  it('allows a follow-up on the chase list, with or without a next date', () => {
+    expect(followUpBlock('NOTIFIED', undefined, today)).toBeNull();
+    expect(followUpBlock('COLLECTING', today, today)).toBeNull();
+    expect(followUpBlock('ESCALATED', new Date('2026-12-20T00:00:00Z'), today)).toBeNull();
+  });
+
+  it('refuses statuses that are not being chased', () => {
+    for (const s of ['DRAFT', 'REVIEW', 'OBJECTION', 'VERIFYING', 'CLOSED', 'CANCELLED'] as const) {
+      expect(followUpBlock(s, undefined, today)).toBe('status');
+    }
+  });
+
+  it('refuses a next follow-up in the past', () => {
+    expect(followUpBlock('COLLECTING', new Date('2026-12-13T00:00:00Z'), today)).toBe('past_date');
   });
 });

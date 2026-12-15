@@ -24,6 +24,8 @@ import { reportsRoutes } from '@/modules/reports/reports.routes';
 import { remindersRoutes } from '@/modules/reminders/reminders.routes';
 import { projectsRoutes } from '@/modules/projects/projects.routes';
 import { geoRoutes } from '@/modules/geo/geo.routes';
+import { periodsRoutes } from '@/modules/periods/periods.routes';
+import { extensionsRoutes } from '@/modules/extensions/extensions.routes';
 import { branchRoutes } from '@/modules/branches/branch.routes';
 
 
@@ -216,6 +218,22 @@ export const API_RESOURCES: readonly ApiResource[] = [
     description: 'ການແຈ້ງເຕືອນ: the reminder log of an obligation, and a manual check.',
     auth: true,
     router: remindersRoutes,
+  },
+  {
+    path: '/periods',
+    category: 'inspection',
+    label: 'Periods',
+    description: 'ງວດ ແລະກຳນົດຊຳລະ: period plans, their cycles and the due-date calendars.',
+    auth: true,
+    router: periodsRoutes,
+  },
+  {
+    path: '/extensions',
+    category: 'inspection',
+    label: 'Extension requests',
+    description: 'ຄຳຮ້ອງເລື່ອນ / ຜ່ອນຜັນ: requests to move an obligation\'s due date or pay it in parts.',
+    auth: true,
+    router: extensionsRoutes,
   },
   {
     path: '/public/certificates',

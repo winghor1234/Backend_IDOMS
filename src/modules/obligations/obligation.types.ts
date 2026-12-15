@@ -17,9 +17,23 @@ export interface ObligationListItem {
   type: { id: bigint; code: string; name: string; frequency: string };
   project: { id: bigint; code: string; name: string; sector: string; province: string | null };
   company: { id: bigint; name: string; tin: string };
+  /** The company's primary contact (section 3), if any. */
+  contact: { name: string; phone: string | null } | null;
+  /** "ບັນທຶກການຕິດຕາມ" so far: how many, and the latest. */
+  follow_up: { count: number; last: FollowUpView | null };
   updated_at: string;
   /** Created by the automatic cycles (has a schedule), not by hand. */
   auto: boolean;
+}
+
+/** One contact with the company while it owes money (ການຕິດຕາມ / ທວງ). */
+export interface FollowUpView {
+  id: bigint;
+  type: string;
+  result: string | null;
+  next_follow_up: string | null;
+  contacted_at: string;
+  actor: { id: bigint; name: string } | null;
 }
 
 export interface ObligationHistoryView {
@@ -44,6 +58,8 @@ export interface ObligationDetailView extends ObligationListItem {
   created_by: bigint | null;
   created_at: string;
   history: ObligationHistoryView[];
+  /** Every follow-up, newest first. */
+  follow_ups: FollowUpView[];
   /** Payments recorded against it, newest first (amount = the part allocated here). */
   payments: ObligationPaymentView[];
   /** ຄຳຄັດຄ້ານ / ຂໍຜ່ອນຜັນ, newest first. */
@@ -125,4 +141,15 @@ export interface ObligationTypeView {
   name: string;
   frequency: string;
   default_due_day: number;
+}
+
+/** What "ສ້າງພັນທະ" proposes: the cycle today falls in, its amount and due date. */
+export interface DefaultTermsView {
+  obligation_type_id: bigint;
+  period_start: string;
+  period_end: string;
+  due_date: string;
+  amount: bigint;
+  /** The department period that set the due date, or null = the project's own schedule. */
+  period: { id: bigint; code: string; name: string } | null;
 }

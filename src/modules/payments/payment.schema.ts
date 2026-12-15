@@ -10,28 +10,57 @@ export const PAYMENT_STATUSES = ['PENDING_VERIFY', 'NEED_EVIDENCE', 'VERIFIED', 
 /** Same codes as registration section 7 (`BANKS` in project.schema). */
 export const BANK_CODES = ['BCEL', 'LDB', 'ST_BANK', 'JDB'] as const;
 
-/** "ບັນທຶກການຊຳລະ" on an obligation. The amount defaults to the obligation's balance. */
+const reference = z.string().trim().max(64);
+const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use YYYY-MM');
+
+/** "ບັນທຶກການຊຳລະ" on an obligation: the slip is required; the amount defaults to the balance. */
 export const recordPaymentSchema = z
   .object({
     amount: z.coerce.number().int().positive().max(1e15).optional(),
     paid_date: z.iso.date().optional(),
     channel: z.enum(PAYMENT_CHANNELS).default('BANK_TRANSFER'),
     bank: z.enum(BANK_CODES).nullable().optional(),
-    bank_reference: z.string().trim().max(64).optional(),
+    bank_reference: reference.optional(),
+    evidence_file_id: zId(),
     note: z.string().trim().max(1000).optional(),
   })
   .refine((v) => v.channel !== 'BANK_TRANSFER' || !!v.bank, { message: 'Choose the bank', path: ['bank'] });
 
-export const listPaymentsQuery = paginationQuery.extend({
+/** Filters shared by the list and its Excel export. */
+export const paymentFilters = z.object({
   status: z.enum(PAYMENT_STATUSES).optional(),
-  /** Payment code, receipt number or company name. */
+  /** Payment code, receipt number, bank reference, company name or obligation code. */
   q: z.string().trim().min(1).max(120).optional(),
+  channel: z.enum(PAYMENT_CHANNELS).optional(),
+  bank: z.enum(BANK_CODES).optional(),
+  /** Receipts issued in this month (`verified_at`). */
+  verified_month: month.optional(),
+});
+export const listPaymentsQuery = paginationQuery.extend({
+  ...paymentFilters.shape,
+  ...sortQuery(PAYMENT_SORT_FIELDS, 'created_at'),
+});
+export const exportPaymentsQuery = paymentFilters.extend({
   ...sortQuery(PAYMENT_SORT_FIELDS, 'created_at'),
 });
 
+/** "ລະບົບກວດວ່າເລກນີ້ເຄີຍໃຊ້ແລ້ວ ຫຼືບໍ່". */
+export const referenceCheckQuery = z.object({ ref: reference.min(1), exclude: zId().optional() });
+/** Obligations a payment can be recorded on ("1. ພັນທະ ແລະງວດ"). */
+export const payableQuery = z.object({ q: z.string().trim().max(120).optional() });
+
 export const paymentIdParam = z.object({ id: zId() });
 export const verifySchema = z.object({ note: z.string().trim().max(1000).optional() });
-export const needEvidenceSchema = z.object({ reason: z.string().trim().min(1, 'A reason is required').max(1000) });
+export const reasonSchema = z.object({ reason: z.string().trim().min(1, 'A reason is required').max(1000) });
+/** Tracking answers "ຂໍຫຼັກຖານເພີ່ມ" with a new slip (and may fix the reference). */
+export const resubmitSchema = z.object({
+  evidence_file_id: zId(),
+  bank_reference: reference.optional(),
+  note: z.string().trim().max(1000).optional(),
+});
 
 export type RecordPaymentInput = z.infer<typeof recordPaymentSchema>;
+export type PaymentFilters = z.infer<typeof paymentFilters>;
 export type ListPaymentsQuery = z.infer<typeof listPaymentsQuery>;
+export type ExportPaymentsQuery = z.infer<typeof exportPaymentsQuery>;
+export type ResubmitInput = z.infer<typeof resubmitSchema>;

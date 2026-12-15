@@ -1,4 +1,4 @@
-import type { DeliveryStatus, ObligationStatus, Prisma, ReminderChannel } from '@/generated/prisma/client';
+import type { DeliveryStatus, MessageChannel, ObligationStatus, Prisma, ReminderChannel } from '@/generated/prisma/client';
 import { BaseRepository } from '@/infra/prisma';
 
 export class ReminderRepository extends BaseRepository {
@@ -75,6 +75,29 @@ export class ReminderRepository extends BaseRepository {
 
   findObligation(organizationId: bigint, id: bigint) {
     return this.db.obligation.findFirst({ where: { id, organization_id: organizationId, deleted_at: null }, select: { id: true } });
+  }
+
+  /** The department's saved reminder points (empty = the defaults apply). */
+  rulesOf(organizationId: bigint) {
+    return this.db.reminderRule.findMany({
+      where: { organization_id: organizationId, event: 'PAYMENT_DUE' },
+      select: { offset_days: true, is_active: true, channels: true, template_code: true },
+      orderBy: { offset_days: 'desc' },
+    });
+  }
+
+  /** Replaces the department's reminder points (one transaction). */
+  async saveRules(
+    organizationId: bigint,
+    userId: bigint,
+    rules: { offset_days: number; is_active: boolean; channels: MessageChannel[]; template_code: string }[],
+  ) {
+    await this.db.$transaction([
+      this.db.reminderRule.deleteMany({ where: { organization_id: organizationId, event: 'PAYMENT_DUE' } }),
+      this.db.reminderRule.createMany({
+        data: rules.map((r) => ({ ...r, organization_id: organizationId, event: 'PAYMENT_DUE' as const, created_by: userId, updated_by: userId })),
+      }),
+    ]);
   }
 
   /** Staff who handle obligations in this org (role grants `obligations.manage`). */

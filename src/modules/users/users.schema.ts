@@ -7,7 +7,7 @@ import { paginationQuery } from '@/common/utils/pagination';
 /** Users == organization members (the admin portal's "Users" page). */
 export const MEMBER_STATUSES = ['ACTIVE', 'INACTIVE', 'SUSPENDED', 'PENDING'] as const;
 
-/** The statuses an admin can *set* on a member (PENDING is derived, never assigned). */
+/** The statuses an admin can *set* on a member (PENDING is derived). */
 export const SETTABLE_MEMBER_STATUSES = ['ACTIVE', 'INACTIVE', 'SUSPENDED'] as const;
 
 /** Work units (ໜ່ວຍງານ) a staff account belongs to — a label, permissions come from the role. */
@@ -261,3 +261,4 @@ export type AssignRoleInput = z.infer<typeof assignRoleSchema>;
 export type ResendInviteInput = z.infer<typeof resendInviteSchema>;
 export type AcceptInviteInput = z.infer<typeof acceptInviteSchema>;
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
+
