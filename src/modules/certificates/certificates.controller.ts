@@ -1,23 +1,34 @@
 import type { Request, Response } from 'express';
 import { orgOf, userOf, queryOf } from '@/common/http/auth-context';
 import { idOf } from '@/common/http/params';
+import { sendXlsx } from '@/common/utils/xlsx';
+import { certificateExportService } from '@/modules/certificates/certificate-export.service';
 import { certificateService } from '@/modules/certificates/certificate.service';
-import type { ListCertificatesQuery } from '@/modules/certificates/certificate.schema';
+import type {
+  ExportCertificatesQuery,
+  ListCertificatesQuery,
+  ReadyQuery,
+} from '@/modules/certificates/certificate.schema';
 
 export const certificatesController = {
-  /** GET /certificates */
+  /** GET /certificates — issued and revoked certificates. */
   async list(req: Request, res: Response): Promise<void> {
     res.json(await certificateService.list(orgOf(req), queryOf<ListCertificatesQuery>(req)));
   },
 
-  /** GET /certificates/ready — closed obligations still without a certificate. */
+  /** GET /certificates/ready — closed obligations still without a valid certificate. */
   async ready(req: Request, res: Response): Promise<void> {
-    res.json(await certificateService.ready(orgOf(req)));
+    res.json(await certificateService.ready(orgOf(req), queryOf<ReadyQuery>(req)));
   },
 
-  /** GET /certificates/summary */
+  /** GET /certificates/summary — the tab counts. */
   async summary(req: Request, res: Response): Promise<void> {
     res.json(await certificateService.summary(orgOf(req)));
+  },
+
+  /** GET /certificates/export.xlsx?tab=ready|issued&q= */
+  async exportXlsx(req: Request, res: Response): Promise<void> {
+    await sendXlsx(res, await certificateExportService.exportXlsx(orgOf(req), queryOf<ExportCertificatesQuery>(req)));
   },
 
   /** GET /certificates/:id */
@@ -25,23 +36,18 @@ export const certificatesController = {
     res.json(await certificateService.get(orgOf(req), idOf(req, 'id')));
   },
 
-  /** POST /certificates — prepare one for a closed obligation. */
+  /** POST /certificates — "ອອກໃບຢັ້ງຢືນ" { obligation_id }. */
   async issue(req: Request, res: Response): Promise<void> {
     res.status(201).json(await certificateService.issue(orgOf(req), userOf(req), BigInt(req.body.obligation_id)));
   },
 
-  /** POST /certificates/:id/sign */
-  async sign(req: Request, res: Response): Promise<void> {
-    res.json(await certificateService.sign(orgOf(req), userOf(req), idOf(req, 'id')));
-  },
-
-  /** POST /certificates/:id/revoke */
+  /** POST /certificates/:id/revoke — "ຖອນໃບຢັ້ງຢືນ" { reason }. */
   async revoke(req: Request, res: Response): Promise<void> {
     res.json(await certificateService.revoke(orgOf(req), userOf(req), idOf(req, 'id'), req.body.reason));
   },
 
-  /** GET /public/certificates/:token — no login; the QR code points here. */
+  /** GET /public/certificates/:key — no auth; by QR token or printed code. */
   async verify(req: Request, res: Response): Promise<void> {
-    res.json(await certificateService.verify(String(req.params.token)));
+    res.json(await certificateService.verify(String(req.params.key)));
   },
 };

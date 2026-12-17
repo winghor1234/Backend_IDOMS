@@ -236,6 +236,18 @@ export class DuplicateTinError extends AppError {
 }
 
 /**
+ * 400 — ນຳເຂົ້າ Excel: the file cannot be used. `details.reason` (allowlisted) names why, so the
+ * wizard explains it in Lao: EMPTY, UNREADABLE, NO_SHEET, TOO_MANY_ROWS.
+ */
+export class ImportFileError extends AppError {
+  readonly statusCode = 400;
+  readonly code = 'import_file';
+  constructor(message: string, details: { reason: 'EMPTY' | 'UNREADABLE' | 'NO_SHEET' | 'TOO_MANY_ROWS' }) {
+    super(message, { details });
+  }
+}
+
+/**
  * 409 — ພູມສາດ: another area already has this code, or this Lao name under the same parent.
  * `details.field` (allowlisted) tells the form which box to mark.
  */

@@ -21,6 +21,11 @@ export const AUDIT_ENTITY = {
   APPROVAL_WORKFLOW: 'approval_workflow',
   PERIOD_PLAN: 'period_plan',
   PAYMENT_PERIOD: 'payment_period',
+  // ການແຈ້ງເຕືອນ (design `Ntf`): templates, reminder rules and the manual sends of staff.
+  MESSAGE_TEMPLATE: 'message_template',
+  REMINDER_RULE: 'reminder_rule',
+  OUTBOUND_MESSAGE: 'outbound_message',
+  IMPORT_JOB: 'import_job',
 
   // One outbound email or WhatsApp message. Audited only for the platform console's Retry —
   // sending is machine-driven and far too voluminous to record, but a STAFFER deciding to
@@ -43,6 +48,10 @@ const ENTITY_ROUTES: Partial<Record<AuditEntity, string>> = {
   [AUDIT_ENTITY.PAYMENT]: '/finance',
   [AUDIT_ENTITY.CERTIFICATE]: '/certificates/:id',
   [AUDIT_ENTITY.PAYMENT_PERIOD]: '/periods/:id',
+  [AUDIT_ENTITY.MESSAGE_TEMPLATE]: '/messaging/templates/:id',
+  [AUDIT_ENTITY.REMINDER_RULE]: '/messaging/settings',
+  [AUDIT_ENTITY.OUTBOUND_MESSAGE]: '/messaging/history/:id',
+  [AUDIT_ENTITY.IMPORT_JOB]: '/imports/:id',
 };
 
 /** The portal path for a record, or null when this type has no page of its own. */

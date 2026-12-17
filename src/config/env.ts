@@ -166,6 +166,11 @@ const schema = z
     SMTP_PASS: z.string().optional(),
     SMTP_SECURE: zBool(false),
 
+    // SMS gateway for the notifications module (ການແຈ້ງເຕືອນ). `none` = SMS fail with "no provider";
+    // `log` = write the SMS to the log and count it as sent (dev / demo). A real gateway is still open (Q11).
+    SMS_PROVIDER: z.enum(['none', 'log']).default('none'),
+    SMS_API_KEY: z.string().optional(),
+
     WEB_BASE_URL: z.string().default('http://localhost:3100'),
     PLATFORM_WEB_URL: z.string().default('http://localhost:3104'),
 

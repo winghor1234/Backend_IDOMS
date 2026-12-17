@@ -113,9 +113,7 @@ model MfaRecoveryCode {
   code_hash  String
   used_at    DateTime?
   created_at DateTime  @default(now())
-
   user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
-
   @@index([user_id])
   @@map("mfa_recovery_code")
 }
@@ -626,13 +624,7 @@ enum Department {
   FINANCE // ຝ່າຍການເງິນ
 }
 
-enum Sector {
-  ENERGY // capacity in MW
-  MINING // ton / year
-  FACTORY
-  AGRICULTURE // hectare
-  OTHER
-}
+
 
 enum ProjectStatus {
   DRAFT // being typed by TRACKING
@@ -731,23 +723,8 @@ enum CollectionActionType {
   OTHER
 }
 
-enum ReminderChannel {
-  EMAIL
-  SMS
-  WHATSAPP
-  APP // in-app notification to the tracking staff (recipient = "staff")
-}
-
-enum DeliveryStatus {
-  QUEUED
-  SENT
-  FAILED
-  SKIPPED // e.g. no phone / email on the contact
-}
-
+/// One step (design `Cert`): issued = valid at once; revoked = kept with its reason, number never reused.
 enum CertificateStatus {
-  DRAFT
-  PENDING_SIGN
   ISSUED
   REVOKED
 }
@@ -784,12 +761,13 @@ model Company {
   deleted_by BigInt?
 
   contacts      CompanyContact[]
+  messages      OutboundMessage[]
   projects      Project[]
   payments      Payment[]
-  province_area GeoArea?         @relation("CompanyProvince", fields: [province_id], references: [id], onDelete: Restrict)
-  district_area GeoArea?         @relation("CompanyDistrict", fields: [district_id], references: [id], onDelete: Restrict)
-  village_area  GeoArea?         @relation("CompanyVillage", fields: [village_id], references: [id], onDelete: Restrict)
-  branch        Branch?          @relation(fields: [branch_id], references: [id], onDelete: Restrict)
+  province_area GeoArea?          @relation("CompanyProvince", fields: [province_id], references: [id], onDelete: Restrict)
+  district_area GeoArea?          @relation("CompanyDistrict", fields: [district_id], references: [id], onDelete: Restrict)
+  village_area  GeoArea?          @relation("CompanyVillage", fields: [village_id], references: [id], onDelete: Restrict)
+  branch        Branch?           @relation(fields: [branch_id], references: [id], onDelete: Restrict)
 
   @@unique([organization_id, tin])
   @@index([organization_id, deleted_at])
@@ -885,6 +863,14 @@ model Project {
   @@index([organization_id, deleted_at])
   @@index([name(ops: raw("gin_trgm_ops")), code(ops: raw("gin_trgm_ops"))], type: Gin)
   @@map("project")
+}
+
+enum Sector {
+  ENERGY // capacity in MW
+  MINING // ton / year
+  FACTORY
+  AGRICULTURE // hectare
+  OTHER
 }
 
 model ProjectLicense {
@@ -1023,7 +1009,7 @@ model Obligation {
   obligation_type ObligationType            @relation(fields: [obligation_type_id], references: [id], onDelete: Restrict)
   schedule        ObligationSchedule?       @relation(fields: [schedule_id], references: [id], onDelete: SetNull)
   history         ObligationStatusHistory[]
-  reminders       ObligationReminder[]
+  messages        OutboundMessage[]
   collection      CollectionAction[]
   objections      Objection[]
   allocations     PaymentAllocation[]
@@ -1053,29 +1039,6 @@ model ObligationStatusHistory {
 
   @@index([obligation_id, created_at])
   @@map("obligation_status_history")
-}
-
-model ObligationReminder {
-  id              BigInt          @id @default(autoincrement())
-  organization_id BigInt
-  obligation_id   BigInt
-  offset_days     Int // +30, +15, +7 before due; negative = after due
-  channel         ReminderChannel
-  recipient       String
-  status          DeliveryStatus  @default(QUEUED)
-  outbox_id       BigInt? // → NotificationOutbox (Boilerplate)
-  error           String?
-  attempts        Int             @default(0) // send tries, shown in the failed queue
-  template_id     BigInt? // → MessageTemplate used for the text
-  sent_at         DateTime?
-  created_at      DateTime        @default(now())
-
-  obligation Obligation       @relation(fields: [obligation_id], references: [id], onDelete: Cascade)
-  template   MessageTemplate? @relation(fields: [template_id], references: [id], onDelete: SetNull)
-
-  @@unique([obligation_id, offset_days, channel, recipient])
-  @@index([organization_id, status])
-  @@map("obligation_reminder")
 }
 
 /// ການຕິດຕາມ / ທວງ — follow-up log recorded by TRACKING.
@@ -1221,17 +1184,23 @@ model Certificate {
   code            String            @db.VarChar(32)
   project_id      BigInt
   obligation_id   BigInt?
-  /// Snapshot at preparation: what was paid, and the receipt(s) it was paid with.
+  /// Snapshot at issue: what was paid, and the receipt(s) it was paid with.
   amount          BigInt            @default(0)
   receipt_no      String?           @db.VarChar(200)
   period_start    DateTime          @db.Date
   period_end      DateTime          @db.Date
-  status          CertificateStatus @default(DRAFT)
+  status          CertificateStatus @default(ISSUED)
+  /// Secret in the QR code's URL.
   verify_token    String            @unique @db.VarChar(64)
+  /// Short code printed on the certificate (OTS-XXXX-XXXX) — typed on the public verify page.
+  verify_code     String            @unique @db.VarChar(16)
   file_id         BigInt? // generated PDF
+  /// Who issued it, and when (the columns predate the one-step flow).
   signed_by       BigInt?
   signed_at       DateTime?
   revoked_reason  String?
+  revoked_by      BigInt?
+  revoked_at      DateTime?
 
   created_by BigInt?
   created_at DateTime @default(now())
@@ -1416,8 +1385,23 @@ enum ImportStatus {
   UPLOADED
   MAPPED
   VALIDATED
+  IMPORTING
   IMPORTED
   CANCELLED
+}
+
+enum ImportResult {
+  DONE // every row written
+  PARTIAL // some rows not written (errors / skipped duplicates)
+  FAILED // nothing written
+  CANCELLED
+}
+
+enum ImportRowOutcome {
+  CREATED
+  UPDATED
+  SKIPPED
+  FAILED
 }
 
 enum ImportRowAction {
@@ -1471,15 +1455,18 @@ model ApprovalComment {
 }
 
 /// ແມ່ແບບຂໍ້ຄວາມ — reusable SMS / Email text with {variables}.
+/// ແມ່ແບບຂໍ້ຄວາມ (design `Ntf` templates). One text for SMS and email; the email also needs `subject`.
+/// Variables in the text: {ຊື່ທຸລະກິດ} {ຜູ້ຕິດຕໍ່} {ເລກພັນທະ} {ຍອດເງິນ} {ວັນຄົບກຳນົດ} {ເຫຼືອ}.
 model MessageTemplate {
-  id              BigInt         @id @default(autoincrement())
+  id              BigInt          @id @default(autoincrement())
   organization_id BigInt
-  code            String         @db.VarChar(40)
-  name            String
-  channel         MessageChannel
-  subject         String? // Email only
+  /// Built-in templates keep a code (BEFORE_DUE …); ones staff add have none.
+  code            String?         @db.VarChar(40)
+  name            String          @db.VarChar(120)
+  category        MessageCategory @default(OBLIGATION)
+  subject         String?         @db.VarChar(200)
   body            String
-  is_active       Boolean        @default(true)
+  is_active       Boolean         @default(true)
 
   created_by BigInt?
   updated_by BigInt?
@@ -1487,9 +1474,11 @@ model MessageTemplate {
   updated_at DateTime  @default(now()) @updatedAt
   deleted_at DateTime?
 
-  reminders ObligationReminder[]
+  rules    ReminderRule[]
+  messages OutboundMessage[]
 
-  @@unique([organization_id, code, channel])
+  @@unique([organization_id, code])
+  @@index([organization_id, deleted_at])
   @@map("message_template")
 }
 
@@ -1498,10 +1487,9 @@ model ReminderRule {
   id              BigInt           @id @default(autoincrement())
   organization_id BigInt
   event           ReminderEvent
-  offset_days     Int // same sign as ObligationReminder: + before, - after
+  offset_days     Int // + days before the event, - days after, 0 = on the day
   channels        MessageChannel[]
-  /// Which wording: matches `MessageTemplate.code` (built-in text until the Ntf round adds rows).
-  template_code   String           @db.VarChar(40)
+  template_id     BigInt
   is_active       Boolean          @default(true)
 
   created_by BigInt?
@@ -1509,26 +1497,43 @@ model ReminderRule {
   created_at DateTime @default(now())
   updated_at DateTime @default(now()) @updatedAt
 
+  template MessageTemplate   @relation(fields: [template_id], references: [id], onDelete: Restrict)
+  messages OutboundMessage[]
+
   @@unique([organization_id, event, offset_days])
   @@map("reminder_rule")
 }
 
-/// ງານນຳເຂົ້າ Excel — nothing is written to business tables until IMPORTED.
+/// ງານນຳເຂົ້າ Excel — nothing is written to business tables until the user confirms (IMPORTING).
 model ImportJob {
-  id              BigInt       @id @default(autoincrement())
+  id              BigInt        @id @default(autoincrement())
   organization_id BigInt
-  code            String       @db.VarChar(32) // IMP-YYMM-NNN
+  code            String        @db.VarChar(32) // IMP-YYMM-NNNN
   type            ImportType
-  file_id         BigInt // → File (Boilerplate)
-  header_row      Boolean      @default(true)
-  mapping         Json? // { systemField: "A" | null }
-  status          ImportStatus @default(UPLOADED)
-  total_rows      Int          @default(0)
-  valid_rows      Int          @default(0)
-  invalid_rows    Int          @default(0)
-  duplicate_rows  Int          @default(0)
-  imported_rows   Int          @default(0)
+  file_id         BigInt // → File (Boilerplate); a payment import uses it as the slip
+  file_name       String        @db.VarChar(255)
+  file_size       Int           @default(0)
+  sheet_name      String?       @db.VarChar(100)
+  header_row      Boolean       @default(true)
+  /// Sheet row number of the first non-blank row (the header when header_row).
+  first_row_no    Int           @default(1)
+  /// First row's cells as read, for the preview / mapping headers.
+  headers         Json          @default("[]")
+  mapping         Json? // { field: column index | null }
+  status          ImportStatus  @default(UPLOADED)
+  result          ImportResult? // set when it ends (IMPORTED / CANCELLED)
+  total_rows      Int           @default(0)
+  valid_rows      Int           @default(0)
+  invalid_rows    Int           @default(0)
+  duplicate_rows  Int           @default(0)
+  processed_rows  Int           @default(0)
+  created_rows    Int           @default(0)
+  updated_rows    Int           @default(0)
+  skipped_rows    Int           @default(0)
+  failed_rows     Int           @default(0)
+  imported_rows   Int           @default(0) // created + updated
   imported_at     DateTime?
+  cancelled_at    DateTime?
 
   created_by BigInt?
   created_at DateTime @default(now())
@@ -1538,18 +1543,27 @@ model ImportJob {
 
   @@unique([organization_id, code])
   @@index([organization_id, created_at])
+  @@index([organization_id, type, created_at])
+  @@index([status])
   @@map("import_job")
 }
 
 /// One spreadsheet row, fixed in place before commit.
 model ImportRow {
-  id           BigInt          @id @default(autoincrement())
+  id           BigInt            @id @default(autoincrement())
   job_id       BigInt
-  row_no       Int
-  data         Json // mapped values
-  errors       Json? // [{ field, reason }]
+  row_no       Int // the sheet's row number
+  cells        Json // the row's cells as text, as read
+  fixes        Json? // { field: value } typed on the validate step
+  data         Json // mapped values (cells + fixes)
+  errors       Json? // [{ field, code, hint? }]
+  ignored      Boolean           @default(false) // "ຂ້າມ" on an error row
   duplicate_of BigInt? // id of the existing record it matches
-  action       ImportRowAction @default(CREATE)
+  /// What the duplicate card compares: { title, key, old: [[label, value]], new: [[label, value]], can_update, can_create }
+  match        Json?
+  action       ImportRowAction   @default(CREATE)
+  outcome      ImportRowOutcome?
+  commit_error String?           @db.VarChar(500)
   created_id   BigInt? // record created / updated on commit
 
   job ImportJob @relation(fields: [job_id], references: [id], onDelete: Cascade)
@@ -1722,4 +1736,111 @@ model PaymentPeriod {
   @@unique([plan_id, period_start])
   @@index([organization_id, due_date])
   @@map("payment_period")
+}
+
+// ─── Notifications (design `Ntf`) ──────────────────────────────────────────────
+
+/// The design's three groups ("ໝວດ").
+enum MessageCategory {
+  OBLIGATION // ເຕືອນພັນທະ ແລະການປະຕິບັດຕາມ
+  ASSESSMENT // ຜົນການປະເມີນ ແລະສະຖານະການດຳເນີນງານ
+  REPORT // ການສົ່ງລາຍງານ ແລະຜົນການດຳເນີນການ
+}
+
+enum MessageSource {
+  RULE // a reminder rule made it
+  MANUAL // "ສ້າງການແຈ້ງເຕືອນ"
+}
+
+enum MessageStatus {
+  SCHEDULED // waits for scheduled_at (editable / cancellable)
+  QUEUED // waits for the dispatcher (next_attempt_at)
+  SENDING // claimed by a dispatcher
+  SENT
+  FAILED // needs a person: fix the recipient / channel, then retry
+  CANCELLED
+}
+
+/// One SMS or email to one recipient — the send log behind history, failed queue and dashboard.
+model OutboundMessage {
+  id              BigInt          @id @default(autoincrement())
+  organization_id BigInt
+  code            String          @db.VarChar(32) // NTF-YYMM-NNNN
+  category        MessageCategory
+  channel         MessageChannel
+  source          MessageSource
+  company_id      BigInt?
+  obligation_id   BigInt?
+  rule_id         BigInt?
+  template_id     BigInt?
+  recipient_name  String          @db.VarChar(200) // the company
+  contact_name    String?         @db.VarChar(200)
+  /// Phone or email; empty when the company has none (the message then fails with NO_ADDRESS).
+  address         String          @default("") @db.VarChar(320)
+  subject         String?         @db.VarChar(200)
+  body            String
+  /// What it is about: an obligation / licence number.
+  ref             String?         @db.VarChar(64)
+  status          MessageStatus
+  scheduled_at    DateTime
+  next_attempt_at DateTime?
+  sent_at         DateTime?
+  attempts        Int             @default(0)
+  /// `attempts` when a person last pressed "ສົ່ງໃໝ່" — automatic retries count from here.
+  retry_base      Int             @default(0)
+  error_code      String?         @db.VarChar(40)
+  error           String?         @db.VarChar(500)
+  /// Rule messages: one per (event row, point, channel, address) — a second run inserts nothing.
+  dedupe_key      String?         @db.VarChar(200)
+
+  created_by BigInt?
+  updated_by BigInt?
+  created_at DateTime @default(now())
+  updated_at DateTime @default(now()) @updatedAt
+
+  company      Company?                 @relation(fields: [company_id], references: [id], onDelete: SetNull)
+  obligation   Obligation?              @relation(fields: [obligation_id], references: [id], onDelete: SetNull)
+  rule         ReminderRule?            @relation(fields: [rule_id], references: [id], onDelete: SetNull)
+  template     MessageTemplate?         @relation(fields: [template_id], references: [id], onDelete: SetNull)
+  attempt_rows OutboundMessageAttempt[]
+
+  @@unique([organization_id, code])
+  @@unique([organization_id, dedupe_key])
+  @@index([organization_id, status])
+  @@index([organization_id, created_at])
+  @@index([status, next_attempt_at])
+  @@index([obligation_id])
+  @@map("outbound_message")
+}
+
+/// Each send try ("ການພະຍາຍາມສົ່ງ" timeline).
+model OutboundMessageAttempt {
+  id         BigInt   @id @default(autoincrement())
+  message_id BigInt
+  ok         Boolean
+  error_code String?  @db.VarChar(40)
+  error      String?  @db.VarChar(500)
+  created_at DateTime @default(now())
+
+  message OutboundMessage @relation(fields: [message_id], references: [id], onDelete: Cascade)
+
+  @@index([message_id])
+  @@map("outbound_message_attempt")
+}
+
+/// "ຊ່ອງທາງການສົ່ງ": per org and channel. Secrets (API key, SMTP password) stay in the server env.
+model ChannelSetting {
+  id              BigInt         @id @default(autoincrement())
+  organization_id BigInt
+  channel         MessageChannel
+  enabled         Boolean        @default(true)
+  /// SMS: sender_id, daily_limit, window · EMAIL: from_name.
+  config          Json           @default("{}")
+
+  updated_by BigInt?
+  created_at DateTime @default(now())
+  updated_at DateTime @default(now()) @updatedAt
+
+  @@unique([organization_id, channel])
+  @@map("channel_setting")
 }

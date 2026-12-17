@@ -15,7 +15,8 @@ import {
 } from '@/infra/notify/notify.results.worker';
 import { startWebAuthnSweeper } from '@/modules/auth/webauthn/webauthn.sweeper';
 import { startObligationGenerator } from '@/modules/obligations/obligation.generator';
-import { startReminderScheduler } from '@/modules/reminders/reminder.scheduler';
+import { importRunner } from '@/modules/imports/import.runner';
+import { startMessagingScheduler } from '@/modules/messaging/messaging.scheduler';
 
 const SHUTDOWN_TIMEOUT_MS = 15_000;
 
@@ -35,9 +36,12 @@ async function bootstrap(): Promise<void> {
   // writes a row per call, so the table would otherwise grow with every abandoned sign-in.
   startWebAuthnSweeper();
 
-  // Obligation reminders (30/15/7 days before due, on the due date, 1 day late) every 15
-  // minutes. Idempotent per reminder point, so every replica may run it.
-  startReminderScheduler();
+  // ການແຈ້ງເຕືອນ: reminder rules queue messages (every 15 min from 08:00 Lao time, deduped) and
+  // the dispatcher sends the queue every 30 s (claimed by compare-and-swap) — safe on every replica.
+  startMessagingScheduler();
+
+  // ນຳເຂົ້າ Excel: carry on with confirmed imports a restart interrupted (written rows are skipped).
+  void importRunner.resume();
 
   // Automatic obligation cycles (section 5 frequency) once a project's first one is approved.
   // Hourly; a watermark compare-and-swap keeps each cycle single across replicas.

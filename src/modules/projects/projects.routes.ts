@@ -3,20 +3,7 @@ import { Router } from 'express';
 import { asyncHandler } from '@/common/utils/asyncHandler';
 import { authGuard, requireAnyPermission, requirePermission, validate } from '@/common/middleware';
 import { projectsController } from '@/modules/projects/projects.controller';
-import {
-  addDocumentSchema,
-  createProjectSchema,
-  decisionSchema,
-  exportProjectsQuery,
-  listProjectsQuery,
-  projectDocumentParam,
-  projectIdParam,
-  putLicensesSchema,
-  reasonSchema,
-  scheduleSchema,
-  suspendSchema,
-  updateProjectSchema,
-} from '@/modules/projects/project.schema';
+import { addDocumentSchema, createProjectSchema, decisionSchema, exportProjectsQuery, listProjectsQuery, projectDocumentParam, projectIdParam, putLicensesSchema, reasonSchema, scheduleSchema, suspendSchema, updateProjectSchema,} from '@/modules/projects/project.schema';
 
 /**
  * Mounted at /api/v1/projects — project registration (ຂັ້ນຕອນທີ 1).

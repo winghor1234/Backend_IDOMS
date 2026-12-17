@@ -54,14 +54,17 @@ export const INSPECTION_CODES = [
   'payments.record', // "ບັນທຶກການຊຳລະ" on an obligation (ຝ່າຍຕິດຕາມພັນທະ)
   'payments.verify', // confirm a payment + receipt, or ask for evidence (ຝ່າຍການເງິນ)
   'certificates.read', // certificates (ໃບຢັ້ງຢືນ) — read
-  'certificates.issue', // prepare a certificate for a closed obligation (ຝ່າຍຕິດຕາມພັນທະ)
-  'certificates.sign', // sign or revoke a certificate (ຫົວໜ້າ)
+  'certificates.issue', // issue (valid at once) or revoke a certificate (ຫົວໜ້າ, ຝ່າຍການເງິນ)
   'reports.read', // ລາຍງານ — collection by sector / province, Excel export (every role)
   'approvals.read', // the shared approval queue
   'geo.manage', // ພູມສາດ — add / edit / deactivate / delete areas (administrator; everyone reads)
   'branches.manage', // ສາຂາ — branches + branch heads (administrator; everyone reads the picker)
   'approvals.workflow.manage', // ຂັ້ນຕອນອະນຸມັດ — edit + publish approval workflows (administrator; everyone reads)
   'periods.manage', // ງວດ ແລະກຳນົດຊຳລະ — create / edit / publish / close period plans (administrator; everyone reads)
+  'messaging.read', // ການແຈ້ງເຕືອນ (SMS / Email to businesses) — dashboard, history, templates, rules (every role)
+  'messaging.send', // create / schedule / cancel / retry a notification, fix a recipient (ຝ່າຍຕິດຕາມພັນທະ)
+  'messaging.manage', // templates, reminder rules and channel settings (administrator)
+  'imports.run', // ນຳເຂົ້າ Excel — upload / check / confirm (ຕິດຕາມ, ການເງິນ, admin); each type also needs its own code
 ];
 
 const CATALOG = definePermissionCatalog({
@@ -114,8 +117,10 @@ export const SYSTEM_ROLES: RoleSeed[] = [
       'payments.record',
       'certificates.read',
       'reports.read',
-      'certificates.issue',
       'approvals.read',
+      'messaging.read',
+      'messaging.send',
+      'imports.run',
     ],
   },
   // Reviewer (step 2) and approver (step 3) are separate roles (ANALYSIS-v2 §2): the inspector
@@ -132,12 +137,13 @@ export const SYSTEM_ROLES: RoleSeed[] = [
       'certificates.read',
       'reports.read',
       'approvals.read',
+      'messaging.read',
     ],
   },
   {
     id: 'role_head',
     name: 'ຫົວໜ້າ (ຜູ້ອະນຸມັດ)',
-    description: 'Head: approves obligations, escalations and objections; signs certificates (APPROVER step).',
+    description: 'Head: approves obligations, escalations and objections; issues / revokes certificates (APPROVER step).',
     grants: [
       ...MEMBER_GRANTS,
       'projects.read',
@@ -146,14 +152,15 @@ export const SYSTEM_ROLES: RoleSeed[] = [
       'payments.read',
       'certificates.read',
       'reports.read',
-      'certificates.sign',
+      'certificates.issue',
       'approvals.read',
+      'messaging.read',
     ],
   },
   {
     id: 'role_finance',
     name: 'ຝ່າຍການເງິນ',
-    description: 'Finance: verifies payments (receipt) — which closes the obligation.',
+    description: 'Finance: verifies payments (receipt) — which closes the obligation — and issues certificates.',
     grants: [
       ...MEMBER_GRANTS,
       'projects.read',
@@ -161,14 +168,17 @@ export const SYSTEM_ROLES: RoleSeed[] = [
       'payments.read',
       'payments.verify',
       'certificates.read',
+      'certificates.issue',
       'reports.read',
       'approvals.read',
+      'messaging.read',
+      'imports.run',
     ],
   },
   {
     id: 'role_executive',
     name: 'ຜູ້ບໍລິຫານ',
     description: 'Executive: read-only — the dashboard, projects, obligations and finance figures.',
-    grants: [...MEMBER_GRANTS, 'projects.read', 'obligations.read', 'payments.read', 'certificates.read', 'reports.read'],
+    grants: [...MEMBER_GRANTS, 'projects.read', 'obligations.read', 'payments.read', 'certificates.read', 'reports.read', 'messaging.read'],
   },
 ];

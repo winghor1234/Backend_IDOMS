@@ -7,7 +7,7 @@ import { notifyUsers } from '@/modules/notifications/notification.service';
 import { emitDataChanged } from '@/common/realtime/data-changed';
 import { type ObligationRepository, obligationRepository } from '@/modules/obligations/obligation.repository';
 import { cycleAmount, cycleFrom, dayAfter, periodKeyOf } from '@/modules/obligations/obligation.rules';
-import { type ReminderRepository, reminderRepository } from '@/modules/reminders/reminder.repository';
+import { type StaffRepository, staffRepository } from '@/common/people/staff.repository';
 
 type DueSchedule = Awaited<ReturnType<ObligationRepository['dueSchedules']>>[number];
 
@@ -20,7 +20,7 @@ type DueSchedule = Awaited<ReturnType<ObligationRepository['dueSchedules']>>[num
 export class ObligationGenerator {
   constructor(
     private readonly repo: ObligationRepository = obligationRepository,
-    private readonly staff: ReminderRepository = reminderRepository,
+    private readonly staff: Pick<StaffRepository, 'withPermission'> = staffRepository,
     private readonly periods: Pick<PeriodService, 'dueFor'> = periodService,
   ) {}
 
@@ -83,7 +83,7 @@ export class ObligationGenerator {
   /** In-app note to the tracking staff: a new obligation is out. */
   private async notify(s: DueSchedule, o: { id: bigint; code: string }) {
     emitDataChanged(s.organization_id, 'obligations');
-    const staff = await this.staff.staffIds(s.organization_id);
+    const staff = await this.staff.withPermission(s.organization_id, 'obligations.manage');
     notifyUsers(
       staff.map((userId) => ({
         organizationId: s.organization_id,

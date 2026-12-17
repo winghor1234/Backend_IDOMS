@@ -103,6 +103,7 @@ const DETAIL_BEARING = new Set([
   'branch_conflict',
   'workflow_not_ready',
   'branch_in_use',
+  'import_file',
 ]);
 
 

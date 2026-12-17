@@ -24,7 +24,6 @@ export const DOCUMENT_TYPES = [
 ] as const;
 
 export const PROJECT_SORT_FIELDS = ['updated_at', 'created_at', 'company_name', 'code'] as const;
-
 const optText = (max: number) => z.string().trim().max(max).nullable().optional();
 const date = z.iso.date().nullable().optional();
 const queryBool = z.union([z.literal('true'), z.literal('false')]).transform((v) => v === 'true');
@@ -32,11 +31,7 @@ const queryBool = z.union([z.literal('true'), z.literal('false')]).transform((v)
 export const listProjectsQuery = paginationQuery.extend({
   q: z.string().trim().min(1).max(120).optional(),
   /** One status or several, comma-separated (the 'draft' tab = DRAFT,RETURNED). */
-  status: z
-    .string()
-    .transform((s) => s.split(','))
-    .pipe(z.array(z.enum(PROJECT_STATUSES)).min(1))
-    .optional(),
+  status: z.string().transform((s) => s.split(',')).pipe(z.array(z.enum(PROJECT_STATUSES)).min(1)).optional(),
   sector: z.enum(SECTORS).optional(),
   province: z.string().trim().max(80).optional(),
   company_id: zIdOptional(),

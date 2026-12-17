@@ -346,7 +346,13 @@ export class ObligationService {
   }
 
   /** "ສ້າງພັນທະ" from a registered (ACTIVE) project. */
-  async create(organizationId: bigint, userId: bigint, input: CreateObligationInput): Promise<ObligationDetailView> {
+  /** `cycleDate` = a day of the cycle to create (default today's); the Excel import names its own. */
+  async create(
+    organizationId: bigint,
+    userId: bigint,
+    input: CreateObligationInput,
+    cycleDate: Date = new Date(),
+  ): Promise<ObligationDetailView> {
     const project = await this.repo.findProject(organizationId, input.project_id);
     if (!project) throw new NotFoundError('Project not found');
     if (project.status !== 'ACTIVE') throw new ConflictError('Obligations can only be created for an approved project');
@@ -354,7 +360,7 @@ export class ObligationService {
     if (!(await fileRefs.allExist(organizationId, fileIds))) throw new BadRequestError('File not found — upload it first');
 
     const today = new Date();
-    const terms = await this.termsFor(organizationId, project, input.obligation_type_id, today);
+    const terms = await this.termsFor(organizationId, project, input.obligation_type_id, cycleDate);
     const { type, period } = terms;
     const due = input.due_date ? parseDate(input.due_date) : period.due;
     const amount = input.amount !== undefined ? BigInt(input.amount) : terms.amount;
@@ -831,6 +837,25 @@ export class ObligationService {
     });
     this.audit(o, 'CANCELLED');
     return this.get(organizationId, id);
+  }
+
+  /** A new due date from an Excel import ("ປັບປຸງ" on an existing cycle) — any open status, logged. */
+  async setDueDate(organizationId: bigint, userId: bigint, id: bigint, due: Date, note?: string): Promise<void> {
+    const o = await this.load(organizationId, id);
+    if (o.status === 'CLOSED' || o.status === 'CANCELLED') throw new ConflictError(`An obligation in status ${o.status} cannot change its due date`);
+    if (o.due_date.getTime() === due.getTime()) return;
+    await withTransaction(async (tx) => {
+      const repo = this.repo.withDb(tx);
+      await repo.update(o.id, { due_date: due, updated_by: userId });
+      await this.keepStatus(repo, o, 'IMPORT_DUE_DATE', userId, note || `${isoDate(o.due_date)} → ${isoDate(due)}`);
+    });
+    recordAudit({
+      action: AuditAction.UPDATE,
+      entityType: AUDIT_ENTITY.OBLIGATION,
+      entityId: o.id,
+      entityLabel: o.code,
+      changes: [{ field: 'due_date', from: isoDate(o.due_date), to: isoDate(due) }],
+    });
   }
 }
 

@@ -1,5 +1,6 @@
 import type { ObligationStatus, PrismaClient } from '@/generated/prisma/client';
 import { OBLIGATION_TYPES, type ObligationTypeCode, seedObligationTypes } from '../shared/obligation-types';
+import { seedMessaging } from '../shared/messaging';
 
 /**
  * Obligation types + one sample obligation per pipeline stage on the approved (ACTIVE) seed
@@ -66,6 +67,7 @@ export async function seedObligations(
     create: { organization_id: orgId, code: 'BCEL', name: 'BCEL' },
   });
   const typeId = await seedObligationTypes(prisma, orgId);
+  await seedMessaging(prisma, orgId);
 
   for (const [i, s] of SAMPLES.entries()) {
     const project = await prisma.project.findFirst({ where: { organization_id: orgId, code: s.project }, select: { id: true } });

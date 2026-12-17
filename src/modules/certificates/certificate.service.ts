@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { AuditAction } from '@/generated/prisma/client';
 import { AUDIT_ENTITY, recordAudit } from '@/common/audit';
-import { ConflictError, ForbiddenError, NotFoundError } from '@/common/errors';
+import { ConflictError, NotFoundError } from '@/common/errors';
 import { formatDocumentNo, nextDocumentNo } from '@/common/sequence/document-number';
 import { paginate, type Paginated } from '@/common/utils/pagination';
 import { isoDate } from '@/common/utils/date-only';
@@ -11,8 +11,10 @@ import {
   type CertificateRepository,
   type CertificateRow,
   certificateRepository,
+  type ReadyRow,
 } from '@/modules/certificates/certificate.repository';
-import type { ListCertificatesQuery } from '@/modules/certificates/certificate.schema';
+import { newVerifyCode, normalizeKey } from '@/modules/certificates/certificate.rules';
+import type { ListCertificatesQuery, ReadyQuery } from '@/modules/certificates/certificate.schema';
 import type {
   CertificateSummary,
   CertificateView,
@@ -20,13 +22,25 @@ import type {
   ReadyItem,
 } from '@/modules/certificates/certificate.types';
 
+const receiptsOf = (o: Pick<ReadyRow, 'allocations'>) =>
+  o.allocations.flatMap(({ payment: p }) => (p.receipt_no ? [{ payment_id: p.id, no: p.receipt_no }] : []));
+
+export const toReadyItem = (o: ReadyRow): ReadyItem => ({
+  id: o.id,
+  code: o.code,
+  type: o.obligation_type.name,
+  amount: o.paid_total.toString(),
+  closed_at: o.closed_at?.toISOString() ?? null,
+  company: o.project.company,
+  project: { id: o.project.id, code: o.project.code, name: o.project.name },
+  receipts: receiptsOf(o),
+});
 
 /**
- * Certificates (ໃບຢັ້ງຢືນການຊຳລະພັນທະ), prototype `certV`:
- *   CLOSED obligation → tracking prepares it (PENDING_SIGN, CT-YYYY-NNNN + a verify token)
- *   → the head signs it (ISSUED) → print, with a QR code to the public verify page.
- * The head may also revoke one (pending or issued) with a reason; the obligation is then free
- * for a new certificate. Whoever prepared a certificate may not sign it.
+ * Certificates (ໃບຢັ້ງຢືນການຊຳລະພັນທະ), design `Cert` — ONE step:
+ *   CLOSED obligation → the head / finance issues it (ISSUED, CT-YYYY-NNNN, a QR token and a
+ *   printed OTS code) → print. Issued means valid; it can't be edited, only revoked with a
+ *   reason (the number is never reused and the obligation is ready for a new certificate).
  */
 export class CertificateService {
   constructor(private readonly repo: CertificateRepository = certificateRepository) {}
@@ -42,31 +56,22 @@ export class CertificateService {
     return (await this.toViews([c]))[0]!;
   }
 
-  async ready(organizationId: bigint): Promise<{ items: ReadyItem[] }> {
-    const rows = await this.repo.ready(organizationId, 100);
-    return {
-      items: rows.map((o) => ({
-        id: o.id,
-        code: o.code,
-        type: o.obligation_type.name,
-        amount: o.amount.toString(),
-        closed_at: o.closed_at?.toISOString() ?? null,
-        company: o.project.company,
-        project: { id: o.project.id, code: o.project.code, name: o.project.name },
-      })),
-    };
+  async ready(organizationId: bigint, query: ReadyQuery): Promise<Paginated<ReadyItem>> {
+    const [rows, total] = await this.repo.ready(organizationId, query.q, query);
+    return paginate(rows.map(toReadyItem), total, query);
   }
 
   summary(organizationId: bigint): Promise<CertificateSummary> {
     return this.repo.summary(organizationId);
   }
 
-  /** Public, by the QR token: just enough to tell a real certificate from a fake one. */
-  async verify(token: string): Promise<PublicCertificateView> {
-    const c = await this.repo.findByToken(token);
-    if (!c || c.status === 'DRAFT' || c.status === 'PENDING_SIGN') throw new NotFoundError('Certificate not found');
+  /** Public, by the QR token or the printed code: enough to tell a real certificate from a fake. */
+  async verify(key: string): Promise<PublicCertificateView> {
+    const c = await this.repo.findByKey(normalizeKey(key));
+    if (!c) throw new NotFoundError('Certificate not found');
     return {
       code: c.code,
+      verify_code: c.verify_code,
       status: c.status,
       company: c.project.company.name,
       tin: c.project.company.tin,
@@ -75,43 +80,19 @@ export class CertificateService {
       amount: c.amount.toString(),
       period_start: isoDate(c.period_start),
       period_end: isoDate(c.period_end),
-      signed_at: c.signed_at?.toISOString() ?? null,
+      issued_at: c.signed_at?.toISOString() ?? null,
+      revoked_at: c.revoked_at?.toISOString() ?? null,
     };
   }
 
-  private async toViews(rows: CertificateRow[]): Promise<CertificateView[]> {
-    const who = await actorNames.lookup(rows.flatMap((c) => [c.created_by, c.signed_by]));
-    return rows.map((c) => ({
-      id: c.id,
-      code: c.code,
-      status: c.status,
-      verify_token: c.verify_token,
-      amount: c.amount.toString(),
-      receipt_no: c.receipt_no,
-      period_start: isoDate(c.period_start),
-      period_end: isoDate(c.period_end),
-      prepared_by: who(c.created_by),
-      signed_by: who(c.signed_by),
-      signed_at: c.signed_at?.toISOString() ?? null,
-      revoked_reason: c.revoked_reason,
-      created_at: c.created_at.toISOString(),
-      company: c.project.company,
-      project: { id: c.project.id, code: c.project.code, name: c.project.name },
-      obligation: c.obligation
-        ? { id: c.obligation.id, code: c.obligation.code, type: c.obligation.obligation_type.name }
-        : null,
-    }));
-  }
-
-  /** "ອອກໃບຢັ້ງຢືນ" — prepare the certificate of a CLOSED obligation; it waits for the head. */
+  /** "ອອກໃບຢັ້ງຢືນ" — valid at once. */
   async issue(organizationId: bigint, userId: bigint, obligationId: bigint): Promise<CertificateView> {
     const o = await this.repo.findObligation(organizationId, obligationId);
     if (!o) throw new NotFoundError('Obligation not found');
     if (o.status !== 'CLOSED') throw new ConflictError('Only a closed obligation can get a certificate');
-    const live = await this.repo.findLiveFor(o.id);
+    const live = await this.repo.findIssuedFor(o.id);
     if (live) throw new ConflictError(`This obligation already has certificate ${live.code}`);
 
-    const receipts = o.allocations.map((a) => a.payment.receipt_no).filter((r): r is string => !!r);
     const c = await withTransaction(async (tx) => {
       const repo = this.repo.withDb(tx);
       const year = String(new Date().getUTCFullYear());
@@ -122,21 +103,17 @@ export class CertificateService {
         project_id: o.project_id,
         obligation_id: o.id,
         amount: o.paid_total,
-        receipt_no: receipts.join(', ').slice(0, 200) || null,
+        receipt_no: receiptsOf(o).map((r) => r.no).join(', ').slice(0, 200) || null,
         period_start: o.period_start,
         period_end: o.period_end,
-        status: 'PENDING_SIGN',
+        status: 'ISSUED',
         verify_token: randomBytes(24).toString('base64url'),
+        verify_code: newVerifyCode(),
+        signed_by: userId,
+        signed_at: new Date(),
         created_by: userId,
       });
-      await repo.addHistory({
-        obligation_id: o.id,
-        from_status: 'CLOSED',
-        to_status: 'CLOSED',
-        action: 'CERTIFICATE_PREPARED',
-        note: code,
-        actor_id: userId,
-      });
+      await this.history(repo, o.id, userId, 'CERTIFICATE_ISSUED', code);
       return row;
     });
     recordAudit({
@@ -149,61 +126,65 @@ export class CertificateService {
     return this.get(organizationId, c.id);
   }
 
-  /** "ລົງນາມ" — the head signs: PENDING_SIGN → ISSUED. */
-  async sign(organizationId: bigint, userId: bigint, id: bigint): Promise<CertificateView> {
-    const c = await this.repo.findInOrg(organizationId, id);
-    if (!c) throw new NotFoundError('Certificate not found');
-    if (c.status !== 'PENDING_SIGN') throw new ConflictError('This certificate is not waiting for a signature');
-    if (c.created_by === userId) throw new ForbiddenError('You cannot sign a certificate you prepared yourself');
-    await withTransaction(async (tx) => {
-      const repo = this.repo.withDb(tx);
-      await repo.update(c.id, { status: 'ISSUED', signed_by: userId, signed_at: new Date() });
-      if (c.obligation_id) {
-        await repo.addHistory({
-          obligation_id: c.obligation_id,
-          from_status: 'CLOSED',
-          to_status: 'CLOSED',
-          action: 'CERTIFICATE_ISSUED',
-          note: c.code,
-          actor_id: userId,
-        });
-      }
-    });
-    this.audit(c, 'ISSUED');
-    return this.get(organizationId, id);
-  }
-
-  /** Cancel a pending certificate or revoke an issued one; the obligation can be certified again. */
+  /** "ຖອນໃບຢັ້ງຢືນ" — with a reason; the obligation can then be certified again. */
   async revoke(organizationId: bigint, userId: bigint, id: bigint, reason: string): Promise<CertificateView> {
     const c = await this.repo.findInOrg(organizationId, id);
     if (!c) throw new NotFoundError('Certificate not found');
     if (c.status === 'REVOKED') throw new ConflictError('This certificate is already revoked');
     await withTransaction(async (tx) => {
       const repo = this.repo.withDb(tx);
-      await repo.update(c.id, { status: 'REVOKED', revoked_reason: reason });
-      if (c.obligation_id) {
-        await repo.addHistory({
-          obligation_id: c.obligation_id,
-          from_status: 'CLOSED',
-          to_status: 'CLOSED',
-          action: 'CERTIFICATE_REVOKED',
-          note: `${c.code} · ${reason}`,
-          actor_id: userId,
-        });
-      }
+      await repo.update(c.id, { status: 'REVOKED', revoked_reason: reason, revoked_by: userId, revoked_at: new Date() });
+      if (c.obligation_id) await this.history(repo, c.obligation_id, userId, 'CERTIFICATE_REVOKED', `${c.code} · ${reason}`);
     });
-    this.audit(c, 'REVOKED');
-    return this.get(organizationId, id);
-  }
-
-  private audit(c: { id: bigint; code: string; status: string }, to: string) {
     recordAudit({
       action: AuditAction.UPDATE,
       entityType: AUDIT_ENTITY.CERTIFICATE,
       entityId: c.id,
       entityLabel: c.code,
-      changes: [{ field: 'status', from: c.status, to }],
+      changes: [
+        { field: 'status', from: c.status, to: 'REVOKED' },
+        { field: 'revoked_reason', from: null, to: reason },
+      ],
     });
+    return this.get(organizationId, id);
+  }
+
+  /** A certificate event on the obligation's timeline (the status stays CLOSED). */
+  private history(repo: CertificateRepository, obligationId: bigint, actorId: bigint, action: string, note: string) {
+    return repo.addHistory({
+      obligation_id: obligationId,
+      from_status: 'CLOSED',
+      to_status: 'CLOSED',
+      action,
+      note,
+      actor_id: actorId,
+    });
+  }
+
+  private async toViews(rows: CertificateRow[]): Promise<CertificateView[]> {
+    const who = await actorNames.lookup(rows.flatMap((c) => [c.signed_by, c.revoked_by]));
+    return rows.map((c) => ({
+      id: c.id,
+      code: c.code,
+      status: c.status,
+      verify_token: c.verify_token,
+      verify_code: c.verify_code,
+      amount: c.amount.toString(),
+      receipt_no: c.receipt_no,
+      period_start: isoDate(c.period_start),
+      period_end: isoDate(c.period_end),
+      issued_by: who(c.signed_by),
+      issued_at: c.signed_at?.toISOString() ?? null,
+      revoked_by: who(c.revoked_by),
+      revoked_at: c.revoked_at?.toISOString() ?? null,
+      revoked_reason: c.revoked_reason,
+      created_at: c.created_at.toISOString(),
+      company: c.project.company,
+      project: { id: c.project.id, code: c.project.code, name: c.project.name },
+      obligation: c.obligation
+        ? { id: c.obligation.id, code: c.obligation.code, type: c.obligation.obligation_type.name }
+        : null,
+    }));
   }
 }
 

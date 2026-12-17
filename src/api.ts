@@ -21,7 +21,8 @@ import { obligationsRoutes } from '@/modules/obligations/obligations.routes';
 import { paymentsRoutes } from '@/modules/payments/payments.routes';
 import { certificatesRoutes, publicCertificatesRoutes } from '@/modules/certificates/certificates.routes';
 import { reportsRoutes } from '@/modules/reports/reports.routes';
-import { remindersRoutes } from '@/modules/reminders/reminders.routes';
+import { importsRoutes } from '@/modules/imports/imports.routes';
+import { messagingRoutes } from '@/modules/messaging/messaging.routes';
 import { projectsRoutes } from '@/modules/projects/projects.routes';
 import { geoRoutes } from '@/modules/geo/geo.routes';
 import { periodsRoutes } from '@/modules/periods/periods.routes';
@@ -212,12 +213,20 @@ export const API_RESOURCES: readonly ApiResource[] = [
     router: reportsRoutes,
   },
   {
-    path: '/reminders',
+    path: '/messaging',
     category: 'inspection',
-    label: 'Reminders',
-    description: 'ການແຈ້ງເຕືອນ: the reminder log of an obligation, and a manual check.',
+    label: 'Messaging',
+    description: 'ການແຈ້ງເຕືອນ: SMS / Email to businesses — send log, manual sends, templates, reminder rules, channels.',
     auth: true,
-    router: remindersRoutes,
+    router: messagingRoutes,
+  },
+  {
+    path: '/imports',
+    category: 'inspection',
+    label: 'Imports',
+    description: 'ນຳເຂົ້າ Excel: businesses, report rounds and payments — upload, map, check, fix, confirm, history.',
+    auth: true,
+    router: importsRoutes,
   },
   {
     path: '/periods',
