@@ -1,216 +1,176 @@
-import { isoDate, parseDate } from '@/common/utils/date-only';
-import { OBLIGATION_STATUS_LO, SECTOR_LO } from '@/common/locale/lao-labels';
-import type { XlsxExport } from '@/common/utils/xlsx';
-import { type ReportRepository, type ReportRow, reportRepository } from '@/modules/reports/report.repository';
+import type { ReportExport } from '@/generated/prisma/client';
+import { ConflictError, NotFoundError } from '@/common/errors';
+import { actorNames } from '@/common/people/actor-name.repository';
+import { isoDate, todayUtc } from '@/common/utils/date-only';
+import { paginate, type Paginated } from '@/common/utils/pagination';
+import { buildWorkbook } from '@/common/utils/xlsx';
+import { type AuditReportService, auditReportService } from '@/modules/audits/audit-report.service';
+import { type ExportRow, type ProjectRow, type ReportRepository, reportRepository } from '@/modules/reports/report.repository';
 import {
-  add,
-  emptySplit,
-  isChased,
-  moneyOf,
-  NO_KEY,
-  REPORTED,
-  type Split,
-  sortGroups,
-  split,
+  addMessage,
+  addObligation,
+  addPayment,
+  complianceOf,
+  emptyMetrics,
+  isExpired,
+  type Metrics,
+  mainBank,
+  rangeOf,
 } from '@/modules/reports/report.rules';
-import type { CollectionDetailQuery, CollectionQuery } from '@/modules/reports/report.schema';
-import type { CollectionCompany, CollectionDetail, CollectionReport } from '@/modules/reports/report.types';
+import type { CreateExportInput, ListExportsQuery, ReportFilters } from '@/modules/reports/report.schema';
+import { reportRowCount, reportSheet } from '@/modules/reports/report.sheet';
+import type { ExportItem, ReportData, ReportRow } from '@/modules/reports/report.types';
 
-const optionalDate = (s?: string): Date | undefined => (s ? parseDate(s) : undefined);
-type GroupBy = 'sector' | 'province';
+const rowOf = (p: ProjectRow, m: Metrics, audit: Parameters<typeof complianceOf>[0]): ReportRow => ({
+  project_id: p.id,
+  code: p.code,
+  name: p.name,
+  company: p.company.name,
+  tin: p.company.tin,
+  sector: p.sector,
+  province: p.province,
+  district: p.district,
+  ...complianceOf(audit),
+  billed: m.billed.toString(),
+  paid: m.paid.toString(),
+  pending: m.pending.toString(),
+  owed: m.owed.toString(),
+  chased: m.chased,
+  overdue: m.overdue.toString(),
+  overdue_days: m.overdue_days,
+  verified: m.verified.toString(),
+  verifying: m.verifying.toString(),
+  main_bank: mainBank(m.banks),
+  sent: m.sent,
+  failed: m.failed,
+  channels: [...m.channels].sort(),
+});
 
-const keyOf = (r: ReportRow, by: GroupBy): string => (by === 'sector' ? r.project.sector : r.project.province || NO_KEY);
-const otherOf = (r: ReportRow, by: GroupBy): string => (by === 'sector' ? r.project.province || NO_KEY : r.project.sector);
-
-const label = (by: GroupBy, key: string): string =>
-  key === NO_KEY ? 'ບໍ່ລະບຸ' : by === 'sector' ? (SECTOR_LO[key] ?? key) : key;
+const fileNameOf = (i: CreateExportInput): string =>
+  `report-${i.kind.toLowerCase()}-${i.filters.year}${i.filters.quarter ? `-q${i.filters.quarter}` : ''}.${i.format === 'XLSX' ? 'xlsx' : 'pdf'}`;
 
 /**
- * ລາຍງານ — the prototype's `repV1` / `repV`: obligations whose notice is out (or settled),
- * grouped by the project's sector or province: companies, chased companies, total, received,
- * waiting for finance, still owed. Open a group to see each company and its obligations.
+ * ລາຍງານ (design `Rpt`): every registered business with what it owes, paid, was chased for and
+ * was told in the chosen year / quarter. The seven reports are views of the same rows, so the
+ * screen switches between them without asking again; exports keep their own copy.
  */
 export class ReportService {
-  constructor(private readonly repo: ReportRepository = reportRepository) {}
+  constructor(
+    private readonly repo: ReportRepository = reportRepository,
+    private readonly audits: Pick<AuditReportService, 'verdicts'> = auditReportService,
+  ) {}
 
-  private async load(organizationId: bigint, from?: string, to?: string) {
-    const rows = await this.repo.rows(organizationId, REPORTED, { from: optionalDate(from), to: optionalDate(to) });
-    const chasedIds = await this.repo.chased(rows.map((r) => r.id));
-    const chased = (r: ReportRow) => isChased(r.status, chasedIds.has(r.id.toString()));
-    return { rows, chased };
-  }
+  async data(organizationId: bigint, f: ReportFilters): Promise<ReportData> {
+    const range = rangeOf(f.year, f.quarter);
+    const registered = await this.repo.projects(organizationId, f);
+    const verdicts = await this.audits.verdicts(organizationId, f.year, registered.map((p) => p.id));
+    const auditOf = (p: ProjectRow) => verdicts.get(p.id.toString());
+    const projects = f.compliance ? registered.filter((p) => complianceOf(auditOf(p)).compliance === f.compliance) : registered;
+    const ids = projects.map((p) => p.id);
+    const [obligations, allocations, messages] = await Promise.all([
+      this.repo.obligations(ids, range),
+      this.repo.allocations(ids, range),
+      this.repo.messages([...new Set(projects.map((p) => p.company.id))], range),
+    ]);
+    const chases = await this.repo.chaseCounts(obligations.map((o) => o.id));
 
-  async collection(organizationId: bigint, q: CollectionQuery): Promise<CollectionReport> {
-    const { rows, chased } = await this.load(organizationId, q.from, q.to);
-    const groups = new Map<string, Split & { key: string; cos: Set<string>; chs: Set<string>; n: number }>();
-    const totals = emptySplit();
-    const companies = new Set<string>();
-    const paidCos = new Set<string>();
-    const chasedCos = new Set<string>();
-
-    for (const r of rows) {
-      const key = keyOf(r, q.group);
-      const g = groups.get(key) ?? { key, ...emptySplit(), cos: new Set(), chs: new Set(), n: 0 };
-      groups.set(key, g);
-      const s = split(r);
-      add(g, s);
-      add(totals, s);
-      const co = r.project.company.id.toString();
-      g.cos.add(co);
-      g.n++;
-      companies.add(co);
-      if (r.status === 'CLOSED') paidCos.add(co);
-      if (chased(r)) {
-        g.chs.add(co);
-        chasedCos.add(co);
+    const metrics = new Map(ids.map((id) => [id.toString(), emptyMetrics()]));
+    const of = (projectId: bigint) => metrics.get(projectId.toString());
+    const today = todayUtc();
+    for (const o of obligations) {
+      const m = of(o.project_id);
+      if (m) addObligation(m, { ...o, chased: o._count.collection + (chases.get(o.id.toString()) ?? 0) }, today);
+    }
+    const months = new Map<number, bigint>();
+    for (const a of allocations) {
+      const m = of(a.obligation.project_id);
+      if (!m) continue;
+      addPayment(m, { status: a.payment.status, amount: a.amount, bank: a.payment.bank?.code ?? null });
+      if (a.payment.status === 'VERIFIED') {
+        const month = a.payment.paid_date.getUTCMonth() + 1;
+        months.set(month, (months.get(month) ?? 0n) + a.amount);
       }
     }
+    // a message about no obligation (e.g. a licence reminder) goes to the company's first business
+    const firstOfCompany = new Map<string, bigint>();
+    for (const p of [...projects].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+      if (!firstOfCompany.has(p.company.id.toString())) firstOfCompany.set(p.company.id.toString(), p.id);
+    }
+    for (const msg of messages) {
+      const projectId = msg.obligation?.project_id ?? (msg.company_id ? firstOfCompany.get(msg.company_id.toString()) : undefined);
+      const m = projectId === undefined ? undefined : of(projectId);
+      if (m) addMessage(m, msg);
+    }
 
+    const first = range.from.getUTCMonth() + 1;
+    const last = range.to.getUTCMonth() + 1;
     return {
-      as_of: isoDate(new Date()),
-      group: q.group,
-      from: q.from ?? null,
-      to: q.to ?? null,
-      totals: {
-        ...moneyOf(totals),
-        companies: companies.size,
-        groups: groups.size,
-        obligations: rows.length,
-        paid_companies: paidCos.size,
-        chased_companies: chasedCos.size,
-      },
-      groups: sortGroups([...groups.values()]).map((g) => ({
-        key: g.key,
-        ...moneyOf(g),
-        companies: g.cos.size,
-        chased_companies: g.chs.size,
-        obligations: g.n,
+      as_of: new Date().toISOString(),
+      from: isoDate(range.from),
+      to: isoDate(range.to),
+      rows: projects.map((p) => rowOf(p, metrics.get(p.id.toString()) ?? emptyMetrics(), auditOf(p))),
+      months: Array.from({ length: last - first + 1 }, (_, i) => ({
+        month: first + i,
+        received: (months.get(first + i) ?? 0n).toString(),
       })),
     };
   }
 
-  async detail(organizationId: bigint, q: CollectionDetailQuery): Promise<CollectionDetail> {
-    const { rows, chased } = await this.load(organizationId, q.from, q.to);
-    const byCo = new Map<string, CollectionCompany & { _s: Split }>();
-    const totals = emptySplit();
-    for (const r of rows.filter((x) => keyOf(x, q.group) === q.key)) {
-      const id = r.project.company.id.toString();
-      const c =
-        byCo.get(id) ??
-        ({
-          company: r.project.company,
-          other: otherOf(r, q.group),
-          chased: false,
-          obligations: [],
-          _s: emptySplit(),
-          total: '0',
-          paid: '0',
-          pending: '0',
-          outstanding: '0',
-        } satisfies CollectionCompany & { _s: Split });
-      byCo.set(id, c);
-      const s = split(r);
-      add(c._s, s);
-      add(totals, s);
-      c.chased ||= chased(r);
-      const last = r.history[0];
-      c.obligations.push({
-        id: r.id,
-        code: r.code,
-        type: r.obligation_type.name,
-        status: r.status,
-        amount: r.amount.toString(),
-        paid: r.paid_total.toString(),
-        last_action: last?.action ?? null,
-        last_at: last?.created_at.toISOString() ?? null,
-      });
-    }
-    const list = [...byCo.values()].sort((a, b) => (b._s.total > a._s.total ? 1 : b._s.total < a._s.total ? -1 : 0));
-    return {
-      group: q.group,
-      key: q.key,
-      totals: { ...moneyOf(totals), companies: list.length, chased_companies: list.filter((c) => c.chased).length },
-      companies: list.map(({ _s, ...c }) => ({ ...c, ...moneyOf(_s) })),
+  /** "ສ້າງໄຟລ໌": an Excel file is built and kept; a PDF is printed by the browser, only noted here. */
+  async createExport(organizationId: bigint, userId: bigint, input: CreateExportInput): Promise<ExportItem> {
+    const fileName = fileNameOf(input);
+    const base = {
+      organization_id: organizationId,
+      kind: input.kind,
+      format: input.format,
+      file_name: fileName,
+      filters: { ...input.filters, province_id: input.filters.province_id?.toString(), district_id: input.filters.district_id?.toString(), summary: input.summary, chart: input.chart },
+      filter_label: input.filter_label,
+      created_by: userId,
     };
+    let saved: ExportRow;
+    try {
+      const { rows } = await this.data(organizationId, input.filters);
+      const content =
+        input.format === 'XLSX'
+          ? new Uint8Array(await buildWorkbook(reportSheet(input.kind, rows, { fileName, filterLabel: input.filter_label, summary: input.summary })))
+          : null;
+      saved = await this.repo.createExport({ ...base, rows: reportRowCount(input.kind, rows), content });
+    } catch (e) {
+      saved = await this.repo.createExport({ ...base, status: 'FAILED', error: (e instanceof Error ? e.message : String(e)).slice(0, 500) });
+    }
+    return (await this.items([saved]))[0] as ExportItem;
   }
 
-  /** The same report as an Excel file: a summary sheet per group, and every obligation. */
-  async collectionXlsx(organizationId: bigint, q: CollectionQuery): Promise<XlsxExport> {
-    const report = await this.collection(organizationId, q);
-    const { rows, chased } = await this.load(organizationId, q.from, q.to);
-    const n = (v: string | bigint) => Number(v);
-    const money = { 4: '#,##0', 5: '#,##0', 6: '#,##0', 7: '#,##0' };
-    const groupTitle = q.group === 'sector' ? 'ຂະແໜງການ' : 'ແຂວງ';
-    const range = q.from || q.to ? `_${q.from ?? ''}_${q.to ?? ''}` : '';
-    return {
-      filename: `report-${q.group}-${report.as_of}${range}.xlsx`,
-      sheets: [
-        {
-          name: `ສະຫຼຸບຕາມ${groupTitle}`,
-          headers: [groupTitle, 'ບໍລິສັດ', 'ທວງແລ້ວ (ບໍລິສັດ)', 'ພັນທະ', 'ຍອດທັງໝົດ', 'ໄດ້ຮັບແລ້ວ', 'ລໍຖ້າຢືນຢັນ', 'ຍັງຄ້າງ'],
-          rows: [
-            ...report.groups.map((g) => [
-              label(q.group, g.key),
-              g.companies,
-              g.chased_companies,
-              g.obligations,
-              n(g.total),
-              n(g.paid),
-              n(g.pending),
-              n(g.outstanding),
-            ]),
-            [
-              'ລວມ',
-              report.totals.companies,
-              report.totals.chased_companies,
-              report.totals.obligations,
-              n(report.totals.total),
-              n(report.totals.paid),
-              n(report.totals.pending),
-              n(report.totals.outstanding),
-            ],
-          ],
-          numFmts: money,
-        },
-        {
-          name: 'ລາຍການພັນທະ',
-          headers: [
-            'ຂະແໜງການ',
-            'ແຂວງ',
-            'ບໍລິສັດ',
-            'TIN',
-            'ເລກທີພັນທະ',
-            'ປະເພດ',
-            'ສະຖານະ',
-            'ວັນຄົບກຳນົດ',
-            'ຍອດ',
-            'ໄດ້ຮັບແລ້ວ',
-            'ລໍຖ້າຢືນຢັນ',
-            'ຍັງຄ້າງ',
-            'ທວງແລ້ວ',
-          ],
-          rows: rows.map((r) => {
-            const s = split(r);
-            return [
-              label('sector', r.project.sector),
-              label('province', r.project.province || NO_KEY),
-              r.project.company.name,
-              r.project.company.tin,
-              r.code,
-              r.obligation_type.name,
-              OBLIGATION_STATUS_LO[r.status] ?? r.status,
-              isoDate(r.due_date),
-              n(s.total),
-              n(s.paid),
-              n(s.pending),
-              n(s.outstanding),
-              chased(r) ? 'ແມ່ນ' : '',
-            ];
-          }),
-          numFmts: { 8: '#,##0', 9: '#,##0', 10: '#,##0', 11: '#,##0' },
-        },
-      ],
-    };
+  async listExports(organizationId: bigint, q: ListExportsQuery): Promise<Paginated<ExportItem>> {
+    const { items, total } = await this.repo.listExports(organizationId, q);
+    return paginate(await this.items(items), total, q);
+  }
+
+  /** A kept Excel file, while it is still within its 30 days. */
+  async exportFile(organizationId: bigint, id: bigint): Promise<{ name: string; content: Buffer }> {
+    const x = await this.repo.findExport(organizationId, id);
+    if (!x || x.format !== 'XLSX' || x.status !== 'READY' || !x.content) throw new NotFoundError('Export file not found');
+    if (isExpired(x.created_at, new Date())) throw new ConflictError('The file has expired — make it again');
+    return { name: x.file_name, content: Buffer.from(x.content) };
+  }
+
+  private async items(rows: Omit<ReportExport, 'content'>[]): Promise<ExportItem[]> {
+    const who = await actorNames.lookup(rows.map((r) => r.created_by));
+    const now = new Date();
+    return rows.map((r) => ({
+      id: r.id,
+      kind: r.kind,
+      format: r.format,
+      file_name: r.file_name,
+      filters: r.filters,
+      filter_label: r.filter_label,
+      rows: r.rows,
+      status: r.status === 'READY' && isExpired(r.created_at, now) ? 'EXPIRED' : r.status,
+      error: r.error,
+      created_by: who(r.created_by)?.name ?? null,
+      created_at: r.created_at.toISOString(),
+    }));
   }
 }
 

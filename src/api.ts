@@ -21,6 +21,9 @@ import { obligationsRoutes } from '@/modules/obligations/obligations.routes';
 import { paymentsRoutes } from '@/modules/payments/payments.routes';
 import { certificatesRoutes, publicCertificatesRoutes } from '@/modules/certificates/certificates.routes';
 import { reportsRoutes } from '@/modules/reports/reports.routes';
+import { auditsRoutes } from '@/modules/audits/audits.routes';
+import { complaintsRoutes } from '@/modules/complaints/complaints.routes';
+import { dashboardRoutes } from '@/modules/dashboard/dashboard.routes';
 import { importsRoutes } from '@/modules/imports/imports.routes';
 import { messagingRoutes } from '@/modules/messaging/messaging.routes';
 import { projectsRoutes } from '@/modules/projects/projects.routes';
@@ -208,9 +211,33 @@ export const API_RESOURCES: readonly ApiResource[] = [
     path: '/reports',
     category: 'inspection',
     label: 'Reports',
-    description: 'ລາຍງານ: collection by sector / province, drill-down per group, Excel export.',
+    description: 'ລາຍງານ: 7 reports by year / quarter, place, sector and compliance; Excel exports kept 30 days.',
     auth: true,
     router: reportsRoutes,
+  },
+  {
+    path: '/audits',
+    category: 'inspection',
+    label: 'Audits',
+    description: 'ກວດສອບ ແລະການປະຕິບັດຕາມ: audits, assessment by criteria, findings, criteria library, 3-year history.',
+    auth: true,
+    router: auditsRoutes,
+  },
+  {
+    path: '/complaints',
+    category: 'inspection',
+    label: 'Complaints',
+    description: 'ຄຳຮ້ອງທຸກ: record, receive, assign, investigate, resolve / reject and close complaints; resolution report.',
+    auth: true,
+    router: complaintsRoutes,
+  },
+  {
+    path: '/dashboard',
+    category: 'inspection',
+    label: 'Dashboard',
+    description: 'ໜ້າຫຼັກ: the figures behind each role\'s KPIs and cards, and "my tasks" from every module.',
+    auth: true,
+    router: dashboardRoutes,
   },
   {
     path: '/messaging',

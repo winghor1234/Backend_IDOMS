@@ -38,6 +38,8 @@ export interface ProjectListItem {
   license_expiry_date: string | null;
   /** ຍອດຄ້າງ: what the project's open obligations still owe. */
   owed: string;
+  /** This year's latest audit verdict (null = not assessed) and its score. */
+  compliance: { verdict: string | null; score: number | null };
   updated_at: string;
 }
 
@@ -51,6 +53,8 @@ export interface ProjectSummary {
   pending: number;
   /** Being filled in: drafts and registrations sent back for correction. */
   draft: number;
+  /** This year's latest audit says NON. */
+  non: number;
 }
 
 /** One line of the "ປະຫວັດ" tab: an audited change of the project or its company. */
@@ -115,6 +119,9 @@ export interface ProjectDetailView {
   /** Sections 5 + 6 (the registration obligation schedule); null until either is saved. */
   schedule: ProjectScheduleView | null;
   owed: string;
+  compliance: { verdict: string | null; score: number | null };
+  /** Open complaints about this business. */
+  open_complaints: number;
   /** The latest registration approval request (open, returned, rejected or approved). */
   approval: {
     request_id: bigint;

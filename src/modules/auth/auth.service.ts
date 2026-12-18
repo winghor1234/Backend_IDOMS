@@ -25,7 +25,7 @@ import { buildResetUrl } from '@/infra/notify/links/reset-link';
 import { sendPasswordReset as sendPasswordResetMail } from '@/infra/notify/notify.email';
 import { hashOpaqueToken } from '@/access/tokens';
 import type { LoginMethod } from '@/common/utils/request-meta';
-import { issueResetGrant } from '@/modules/auth/password-reset';
+import { issueResetGrant, SELF_RESET_TTL_SEC } from '@/modules/auth/password-reset';
 import { type WebAuthnService, webauthnService } from '@/modules/auth/webauthn/webauthn.service';
 import { authRepository, type AuthRepository } from '@/modules/auth/auth.repository';
 import { withTransaction } from '@/infra/prisma';
@@ -481,7 +481,7 @@ export class AuthService {
     const user = await this.repo.findUserBySignInId(input.identifier);
     if (!user?.email || user.status !== UserStatus.ACTIVE) return;
     const email = user.email;
-    const grant = issueResetGrant();
+    const grant = issueResetGrant(SELF_RESET_TTL_SEC);
     // Platform staff land on the staff console's own /reset-password, not the tenant app —
     // see buildResetUrl's docblock. Every other user is an org member either way.
     const resetUrl = buildResetUrl(grant.token, user.is_platform_staff ? env.PLATFORM_WEB_URL : undefined);

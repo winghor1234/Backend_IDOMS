@@ -1,22 +1,26 @@
 import type { Request, Response } from 'express';
-import { orgOf, queryOf } from '@/common/http/auth-context';
-import { sendXlsx } from '@/common/utils/xlsx';
+import { orgOf, queryOf, userOf } from '@/common/http/auth-context';
+import { idOf } from '@/common/http/params';
+import type { ListExportsQuery, ReportFilters } from '@/modules/reports/report.schema';
 import { reportService } from '@/modules/reports/report.service';
-import type { CollectionDetailQuery, CollectionQuery } from '@/modules/reports/report.schema';
+
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 export const reportsController = {
-  /** GET /reports/collection — grouped by sector or province. */
-  async collection(req: Request, res: Response): Promise<void> {
-    res.json(await reportService.collection(orgOf(req), queryOf<CollectionQuery>(req)));
+  /** GET /reports/data — every business's figures for the chosen period and filters. */
+  async data(req: Request, res: Response): Promise<void> {
+    res.json(await reportService.data(orgOf(req), queryOf<ReportFilters>(req)));
   },
-
-  /** GET /reports/collection/detail — one group: its companies and their obligations. */
-  async detail(req: Request, res: Response): Promise<void> {
-    res.json(await reportService.detail(orgOf(req), queryOf<CollectionDetailQuery>(req)));
+  async listExports(req: Request, res: Response): Promise<void> {
+    res.json(await reportService.listExports(orgOf(req), queryOf<ListExportsQuery>(req)));
   },
-
-  /** GET /reports/collection.xlsx — the same report as an Excel file. */
-  async collectionXlsx(req: Request, res: Response): Promise<void> {
-    await sendXlsx(res, await reportService.collectionXlsx(orgOf(req), queryOf<CollectionQuery>(req)));
+  async createExport(req: Request, res: Response): Promise<void> {
+    res.status(201).json(await reportService.createExport(orgOf(req), userOf(req), req.body));
+  },
+  async exportFile(req: Request, res: Response): Promise<void> {
+    const file = await reportService.exportFile(orgOf(req), idOf(req, 'id'));
+    res.setHeader('Content-Type', XLSX);
+    res.setHeader('Content-Disposition', `attachment; filename="${file.name}"`);
+    res.send(file.content);
   },
 };

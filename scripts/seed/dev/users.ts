@@ -69,7 +69,7 @@ export const DEMO_USERS: DemoUserSeed[] = [...ROLE_LOGINS, ...FLAGSHIP_STAFF];
 
 /**
  * One login per role (ລະບົບຕິດຕາມພັນທະ): tracking, inspector (REVIEWER), head (APPROVER),
- * finance and executive. Kept out of `DEMO_USERS` for the same index-stability reason as the
+ * finance, executive and complaint desk. Kept out of `DEMO_USERS` for the same index-stability reason as the
  * username-only login — new logins are APPENDED so existing staff ids/barcodes stay put.
  */
 const DEPARTMENT_LOGINS: SeedLogin[] = [
@@ -78,6 +78,7 @@ const DEPARTMENT_LOGINS: SeedLogin[] = [
   { key: 'user_demo_inspection2', email: 'inspection2@demo.test', username: 'inspection2.demo', name: 'ບົວພັນ ແກ້ວມະນີ (Bouaphanh — ຫົວໜ້າ)', roleSlug: 'role_head', avatar: 'profiles/profile-male2.avif' },
   { key: 'user_demo_finance', email: 'finance@demo.test', username: 'finance.demo', name: 'ສົມສະຫວັນ ວົງດາລາ (Somsavanh — ການເງິນ)', roleSlug: 'role_finance', avatar: 'profiles/profile-female2.avif' },
   { key: 'user_demo_executive', email: 'executive@demo.test', username: 'executive.demo', name: 'ພອນສະຫວັນ ອິນທະວົງ (Phonesavanh — ຜູ້ບໍລິຫານ)', roleSlug: 'role_executive', avatar: 'profiles/profile-male1.avif' },
+  { key: 'user_demo_complaint', email: 'complaint@demo.test', username: 'complaint.demo', name: 'ມະນີວອນ ສຸລິຍະ (Manivone — ຮັບຄຳຮ້ອງ)', roleSlug: 'role_complaint', avatar: 'profiles/profile-female1.avif' },
 ];
 
 /** Every flagship account the seed creates. */

@@ -1,6 +1,9 @@
 import { generateOpaqueToken } from '@/access';
 import { env } from '@/config/env';
 
+/** Design `Auth`: a link someone asked for themselves works for 30 minutes (admin-issued setup links keep RESET_TOKEN_EXPIRE_HOURS). */
+export const SELF_RESET_TTL_SEC = 30 * 60;
+
 export interface ResetGrant {
   /** Handed to the recipient exactly once — it only ever exists inside the link. */
   token: string;
@@ -17,7 +20,7 @@ export interface ResetGrant {
  * grant the user had, which is the invalidation mechanism: at most one reset link is
  * live per account at any time.
  */
-export function issueResetGrant(): ResetGrant {
+export function issueResetGrant(ttlSec = env.resetTtlSec): ResetGrant {
   const { token, hash } = generateOpaqueToken();
-  return { token, hash, expiresAt: new Date(Date.now() + env.resetTtlSec * 1000) };
+  return { token, hash, expiresAt: new Date(Date.now() + ttlSec * 1000) };
 }

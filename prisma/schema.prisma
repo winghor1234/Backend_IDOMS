@@ -113,7 +113,8 @@ model MfaRecoveryCode {
   code_hash  String
   used_at    DateTime?
   created_at DateTime  @default(now())
-  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  user       User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
   @@index([user_id])
   @@map("mfa_recovery_code")
 }
@@ -624,13 +625,11 @@ enum Department {
   FINANCE // ຝ່າຍການເງິນ
 }
 
-
-
 enum ProjectStatus {
   DRAFT // being typed by TRACKING
-  PENDING_REVIEW // legacy (registration approval removed); submitting activates it
-  RETURNED // legacy, as above
-  ACTIVE // saved with sections 1–4 — obligations can be created
+  PENDING_REVIEW // submitted (sections 1–5 complete); locked while the PROJECT_REGISTER approval runs
+  RETURNED // sent back by an approver — edit and submit again
+  ACTIVE // last approval passed — obligations can be created
   SUSPENDED
   CLOSED
 }
@@ -849,6 +848,8 @@ model Project {
   schedules     ObligationSchedule[]
   obligations   Obligation[]
   certificates  Certificate[]
+  audits        Audit[]
+  complaints    Complaint[]
   province_area GeoArea?             @relation("ProjectProvince", fields: [province_id], references: [id], onDelete: Restrict)
   district_area GeoArea?             @relation("ProjectDistrict", fields: [district_id], references: [id], onDelete: Restrict)
   village_area  GeoArea?             @relation("ProjectVillage", fields: [village_id], references: [id], onDelete: Restrict)
@@ -1572,6 +1573,50 @@ model ImportRow {
   @@map("import_row")
 }
 
+/// ລາຍງານ ▸ ປະຫວັດການສົ່ງອອກ. An Excel file is kept (content) for 30 days; a PDF is the browser's
+/// print of the A4 preview, so only its filters are kept.
+model ReportExport {
+  id              BigInt             @id @default(autoincrement())
+  organization_id BigInt
+  kind            ReportKind
+  format          ReportFormat
+  file_name       String             @db.VarChar(160)
+  /// The report filters as sent (year, quarter, place, sector, compliance, q).
+  filters         Json
+  /// The filters in words, for the list ("ຈຳປາສັກ · Q3/2026").
+  filter_label    String             @db.VarChar(300)
+  rows            Int                @default(0)
+  content         Bytes?
+  status          ReportExportStatus @default(READY)
+  error           String?            @db.VarChar(500)
+
+  created_by BigInt?
+  created_at DateTime @default(now())
+
+  @@index([organization_id, created_at])
+  @@map("report_export")
+}
+
+enum ReportKind {
+  BUSINESS
+  OBLIGATION
+  PAYMENT
+  COMPLIANCE
+  AUDIT
+  OVERDUE
+  NOTIFICATION
+}
+
+enum ReportFormat {
+  XLSX
+  PDF
+}
+
+enum ReportExportStatus {
+  READY
+  FAILED
+}
+
 /// ແຂວງ / ເມືອງ / ບ້ານ — the shared place list for pickers, reports and imports.
 model GeoArea {
   id              BigInt   @id @default(autoincrement())
@@ -1843,4 +1888,348 @@ model ChannelSetting {
 
   @@unique([organization_id, channel])
   @@map("channel_setting")
+}
+
+// ─── ກວດສອບ ແລະການປະຕິບັດຕາມ (design `Aud`) ───────────────────────────────────────────────
+
+enum AuditCategory {
+  LICENSE // ໃບອະນຸຍາດ ແລະນິຕິກຳ
+  PAYMENT // ການຊຳລະພັນທະ
+  ENVIRONMENT // ສິ່ງແວດລ້ອມ
+  REPORTING // ການລາຍງານ
+}
+
+enum AuditType {
+  ANNUAL // ປະຈຳປີ
+  RANDOM // ສຸ່ມກວດ
+  FOLLOW_UP // ຕິດຕາມຜົນ
+  COMPLAINT // ຈາກຄຳຮ້ອງທຸກ
+}
+
+enum AuditStatus {
+  OPEN // waiting for / under assessment (ລໍຖ້າປະເມີນ)
+  SUBMITTED // result sent; reopening needs a reason
+}
+
+enum AuditVerdict {
+  OK // ປະຕິບັດຕາມ
+  PARTIAL // ປະຕິບັດບາງສ່ວນ
+  NON // ບໍ່ປະຕິບັດຕາມ
+}
+
+enum AuditMark {
+  PASS
+  PARTIAL
+  FAIL
+}
+
+enum FindingSeverity {
+  HIGH // the criterion failed
+  MEDIUM // the criterion passed in part
+}
+
+enum FindingStatus {
+  OPEN
+  RESOLVED
+}
+
+/// "ເກນການປະເມີນ": the org's criteria library. An audit copies the active ones when it opens,
+/// so a later edit never changes an old result.
+model AuditCriterion {
+  id              BigInt        @id @default(autoincrement())
+  organization_id BigInt
+  code            String        @db.VarChar(10) // C-01
+  category        AuditCategory
+  name            String        @db.VarChar(200)
+  weight          Int // 1–40
+  is_mandatory    Boolean       @default(false)
+  pass_if         String        @db.VarChar(500)
+  partial_if      String?       @db.VarChar(500)
+  evidence_hint   String?       @db.VarChar(200)
+  /// Sectors it applies to; empty = every sector.
+  sectors         Sector[]      @default([])
+  is_active       Boolean       @default(true)
+
+  created_by BigInt?
+  updated_by BigInt?
+  created_at DateTime @default(now())
+  updated_at DateTime @default(now()) @updatedAt
+
+  items AuditItem[]
+
+  @@unique([organization_id, code])
+  @@map("audit_criterion")
+}
+
+/// "ເກນຕັດສິນຜົນ" per org: score ≥ ok_min = OK, ≥ partial_min = PARTIAL, else NON.
+model AuditSetting {
+  id              BigInt @id @default(autoincrement())
+  organization_id BigInt @unique
+  ok_min          Int    @default(80)
+  partial_min     Int    @default(60)
+
+  updated_by BigInt?
+  updated_at DateTime @default(now()) @updatedAt
+
+  @@map("audit_setting")
+}
+
+/// One compliance audit of a business (project): team, scope, marks, score and findings.
+model Audit {
+  id              BigInt          @id @default(autoincrement())
+  organization_id BigInt
+  code            String          @db.VarChar(20) // AUD-2026-0001
+  project_id      BigInt
+  type            AuditType
+  year            Int
+  visit_date      DateTime        @db.Date
+  due_date        DateTime?       @db.Date
+  lead_id         BigInt // → User (ຜູ້ກວດຫຼັກ)
+  note            String?         @db.VarChar(1000)
+  notify_business Boolean         @default(true)
+  categories      AuditCategory[]
+  status          AuditStatus     @default(OPEN)
+  score           Int?
+  verdict         AuditVerdict?
+  submitted_at    DateTime?
+  submitted_by    BigInt?
+
+  created_by BigInt?
+  updated_by BigInt?
+  created_at DateTime @default(now())
+  updated_at DateTime @default(now()) @updatedAt
+
+  project  Project         @relation(fields: [project_id], references: [id], onDelete: Restrict)
+  members  AuditMember[]
+  items    AuditItem[]
+  evidence AuditEvidence[]
+  findings AuditFinding[]
+
+  @@unique([organization_id, code])
+  @@index([organization_id, status])
+  @@index([organization_id, year])
+  @@index([project_id, year])
+  @@map("audit")
+}
+
+/// ຜູ້ຮ່ວມກວດ (the lead is `audit.lead_id`).
+model AuditMember {
+  id       BigInt @id @default(autoincrement())
+  audit_id BigInt
+  user_id  BigInt
+
+  audit Audit @relation(fields: [audit_id], references: [id], onDelete: Cascade)
+
+  @@unique([audit_id, user_id])
+  @@map("audit_member")
+}
+
+/// A criterion as copied into an audit, with the auditor's mark and note.
+model AuditItem {
+  id            BigInt        @id @default(autoincrement())
+  audit_id      BigInt
+  criterion_id  BigInt
+  code          String        @db.VarChar(10)
+  category      AuditCategory
+  name          String        @db.VarChar(200)
+  weight        Int
+  is_mandatory  Boolean
+  pass_if       String        @db.VarChar(500)
+  partial_if    String?       @db.VarChar(500)
+  evidence_hint String?       @db.VarChar(200)
+  result        AuditMark?
+  note          String?       @db.VarChar(1000)
+
+  updated_by BigInt?
+  updated_at DateTime @default(now()) @updatedAt
+
+  audit     Audit           @relation(fields: [audit_id], references: [id], onDelete: Cascade)
+  criterion AuditCriterion  @relation(fields: [criterion_id], references: [id], onDelete: Restrict)
+  evidence  AuditEvidence[]
+  finding   AuditFinding?
+
+  @@unique([audit_id, criterion_id])
+  @@index([criterion_id])
+  @@map("audit_item")
+}
+
+/// ຫຼັກຖານ: a file on the audit, optionally tied to one criterion.
+model AuditEvidence {
+  id              BigInt  @id @default(autoincrement())
+  organization_id BigInt
+  audit_id        BigInt
+  item_id         BigInt?
+  file_id         BigInt // → File (Boilerplate)
+
+  created_by BigInt?
+  created_at DateTime @default(now())
+
+  audit Audit      @relation(fields: [audit_id], references: [id], onDelete: Cascade)
+  item  AuditItem? @relation(fields: [item_id], references: [id], onDelete: SetNull)
+
+  @@index([audit_id])
+  @@map("audit_evidence")
+}
+
+/// ຂໍ້ພົບເຫັນ: opened on submit for every criterion that did not pass in full.
+model AuditFinding {
+  id              BigInt          @id @default(autoincrement())
+  organization_id BigInt
+  audit_id        BigInt
+  item_id         BigInt          @unique
+  code            String          @db.VarChar(30)
+  severity        FindingSeverity
+  title           String          @db.VarChar(1000)
+  action          String          @db.VarChar(500)
+  due_date        DateTime        @db.Date
+  owner           String?         @db.VarChar(160)
+  status          FindingStatus   @default(OPEN)
+  resolved_at     DateTime?
+  resolved_by     BigInt?
+
+  created_at DateTime @default(now())
+  updated_at DateTime @default(now()) @updatedAt
+
+  audit Audit     @relation(fields: [audit_id], references: [id], onDelete: Cascade)
+  item  AuditItem @relation(fields: [item_id], references: [id], onDelete: Cascade)
+
+  @@index([organization_id, status, due_date])
+  @@index([audit_id])
+  @@map("audit_finding")
+}
+
+// ─── ຄຳຮ້ອງທຸກ ແລະຄຳຂໍຈາກສັງຄົມ (design `Cmp`) ────────────────────────────────
+
+enum ComplaintCategory {
+  WATER // ມົນລະພິດນ້ຳ
+  AIR // ຝຸ່ນ ແລະອາກາດ
+  NOISE // ສຽງລົບກວນ
+  WASTE // ສິ່ງເສດເຫຼືອ
+  LAND // ກໍ່ສ້າງ ແລະທີ່ດິນ
+  OTHER // ອື່ນໆ
+}
+
+enum ComplaintPriority {
+  CRITICAL // ດ່ວນຫຼາຍ — 10 ມື້
+  HIGH // ສູງ — 15 ມື້
+  MEDIUM // ກາງ — 30 ມື້
+  LOW // ຕ່ຳ — 45 ມື້
+}
+
+enum ComplaintChannel {
+  PHONE // ໂທລະສັບ
+  WALK_IN // ມາດ້ວຍຕົນເອງ
+  LETTER // ໜັງສື
+  ONLINE // ອອນໄລນ
+}
+
+enum ComplaintStatus {
+  NEW // ໃໝ່
+  RECEIVED // ຮັບເລື່ອງແລ້ວ
+  REVIEWING // ກຳລັງພິຈາລະນາ
+  ASSIGNED // ມອບໝາຍແລ້ວ
+  INVESTIGATING // ກຳລັງສືບສວນ
+  RESOLVED // ແກ້ໄຂແລ້ວ
+  REJECTED // ປະຕິເສດ
+  CLOSED // ປິດ
+}
+
+/// The result of a complaint: the 3 resolve choices, or REJECTED (out of scope, with a reason).
+enum ComplaintOutcome {
+  SUBSTANTIATED // ຄຳຮ້ອງມີມູນ
+  PARTIAL // ມີມູນບາງສ່ວນ
+  UNSUBSTANTIATED // ບໍ່ມີມູນ
+  REJECTED // ປະຕິເສດ (ນອກຂອບເຂດ)
+}
+
+enum ComplaintActivity {
+  SITE_VISIT // ລົງພື້ນທີ່
+  INTERVIEW // ສຳພາດ
+  SAMPLING // ເກັບຕົວຢ່າງ
+  CALL // ໂທຕິດຕາມ
+  DOCUMENT_CHECK // ກວດເອກະສານ
+}
+
+/// ຄຳຮ້ອງທຸກ CMP-YYMM-NNNN. Staff record it; the complainant never logs in.
+model Complaint {
+  id              BigInt            @id @default(autoincrement())
+  organization_id BigInt
+  code            String            @db.VarChar(20)
+  title           String            @db.VarChar(200)
+  category        ComplaintCategory
+  priority        ComplaintPriority
+  channel         ComplaintChannel
+  description     String            @db.VarChar(4000)
+  request         String?           @db.VarChar(1000) // ຄຳຂໍຂອງຜູ້ຮ້ອງ
+  place           String?           @db.VarChar(300)
+  incident_date   DateTime?         @db.Date
+  received_date   DateTime          @db.Date
+  due_date        DateTime          @db.Date // received + the priority's days
+  project_id      BigInt? // null = ຍັງບໍ່ຮູ້ວ່າແມ່ນທຸລະກິດໃດ
+
+  is_anonymous      Boolean @default(false)
+  complainant_name  String? @db.VarChar(200)
+  complainant_phone String? @db.VarChar(40)
+  complainant_email String? @db.VarChar(200)
+
+  status     ComplaintStatus @default(NEW)
+  officer_id BigInt? // → User (ເຈົ້າໜ້າທີ່ຮັບຜິດຊອບ)
+
+  outcome    ComplaintOutcome?
+  summary    String?           @db.VarChar(2000) // the resolve summary, or the reject reason
+  actions    String?           @db.VarChar(2000) // ສິ່ງທີ່ທຸລະກິດຕ້ອງດຳເນີນການ
+  action_due DateTime?         @db.Date
+  decided_at DateTime? // resolved or rejected
+  decided_by BigInt?
+  closed_at  DateTime?
+
+  created_by BigInt?
+  updated_by BigInt?
+  created_at DateTime  @default(now())
+  updated_at DateTime  @default(now()) @updatedAt
+  deleted_at DateTime?
+
+  project Project?         @relation(fields: [project_id], references: [id], onDelete: Restrict)
+  entries ComplaintEntry[]
+  files   ComplaintFile[]
+
+  @@unique([organization_id, code])
+  @@index([organization_id, status])
+  @@index([organization_id, received_date])
+  @@index([project_id])
+  @@index([officer_id])
+  @@map("complaint")
+}
+
+/// ບັນທຶກການສືບສວນ.
+model ComplaintEntry {
+  id           BigInt            @id @default(autoincrement())
+  complaint_id BigInt
+  activity     ComplaintActivity
+  date         DateTime          @db.Date
+  note         String            @db.VarChar(2000)
+
+  created_by BigInt?
+  created_at DateTime @default(now())
+
+  complaint Complaint @relation(fields: [complaint_id], references: [id], onDelete: Cascade)
+
+  @@index([complaint_id])
+  @@map("complaint_entry")
+}
+
+/// ໄຟລ໌ແນບຂອງຄຳຮ້ອງ (from the complainant or the investigation).
+model ComplaintFile {
+  id              BigInt @id @default(autoincrement())
+  organization_id BigInt
+  complaint_id    BigInt
+  file_id         BigInt // → File (Boilerplate)
+
+  created_by BigInt?
+  created_at DateTime @default(now())
+
+  complaint Complaint @relation(fields: [complaint_id], references: [id], onDelete: Cascade)
+
+  @@index([complaint_id])
+  @@map("complaint_file")
 }

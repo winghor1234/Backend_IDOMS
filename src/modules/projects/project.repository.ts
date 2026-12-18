@@ -40,6 +40,9 @@ export interface ProjectListFilter {
   province?: string;
   company_id?: bigint;
   ids?: bigint[];
+  /** The compliance filter's ids (kept / left out). */
+  idIn?: bigint[];
+  idNotIn?: bigint[];
   expiresBefore?: Date;
   createdBy?: bigint;
   sort: ProjectSortField;
@@ -54,7 +57,11 @@ export class ProjectRepository extends BaseRepository {
     const where: Prisma.ProjectWhereInput = {
       organization_id: organizationId,
       ...this.notDeleted,
-      ...(f.ids ? { id: { in: f.ids } } : {}),
+      AND: [
+        ...(f.ids ? [{ id: { in: f.ids } }] : []),
+        ...(f.idIn ? [{ id: { in: f.idIn } }] : []),
+        ...(f.idNotIn ? [{ id: { notIn: f.idNotIn } }] : []),
+      ],
       ...(f.status ? { status: { in: f.status } } : {}),
       ...(f.sector ? { sector: f.sector } : {}),
       ...(f.province ? { province: f.province } : {}),

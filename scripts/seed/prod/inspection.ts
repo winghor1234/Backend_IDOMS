@@ -3,6 +3,7 @@ import { hashPassword } from '@/common/utils/password';
 import { seedGeoAreas } from '../shared/geo-areas';
 import { seedObligationTypes } from '../shared/obligation-types';
 import { seedMessaging } from '../shared/messaging';
+import { seedAuditCriteria } from '../shared/audit-criteria';
 
 interface DepartmentEnv {
   orgName: string;
@@ -74,5 +75,6 @@ export async function seedDepartment(prisma: PrismaClient, roleIdBySlug: Map<str
   const types = await seedObligationTypes(prisma, org.id);
   const areas = await seedGeoAreas(prisma, org.id);
   await seedMessaging(prisma, org.id);
+  await seedAuditCriteria(prisma, org.id);
   console.log(`  ✓ department "${env.orgName}", admin ${env.adminEmail}, ${types.size} obligation types, ${areas} new geo areas`);
 }

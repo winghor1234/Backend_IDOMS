@@ -8,6 +8,9 @@ import {
 import { env } from '@/config/env';
 import type { LoginMethod, RequestMeta, RevokeReason } from '@/common/utils/request-meta';
 import { parseSignInId } from '@/common/validation/username';
+import { phoneKey } from '@/common/validation/phone-key';
+
+const SIGN_IN_INCLUDE = { organization_members: { where: { deleted_at: null } } } as const;
 
 export interface CreateSessionInput {
   userId: bigint;
@@ -31,13 +34,30 @@ export class AuthRepository extends BaseRepository {
    * soft-deleted one used to ride along, and `activeOrgId` could then sign a removed member
    * straight back into the shop that removed them.
    */
-  findUserBySignInId(raw: string) {
+  async findUserBySignInId(raw: string) {
     const id = parseSignInId(raw);
-    if (!id) return Promise.resolve(null);
-    const include = { organization_members: { where: { deleted_at: null } } } as const;
-    return id.kind === 'email'
-      ? this.db.user.findUnique({ where: { email: id.value }, include })
-      : this.db.user.findUnique({ where: { username: id.value }, include });
+    if (!id) return null;
+    const include = SIGN_IN_INCLUDE;
+    if (id.kind === 'email') return this.db.user.findUnique({ where: { email: id.value }, include });
+    const byUsername = await this.db.user.findUnique({ where: { username: id.value }, include });
+    return byUsername ?? this.findUserByPhone(raw);
+  }
+
+  /**
+   * Design `Auth`: staff may also sign in with their phone number. `user.phone` is free text
+   * and not unique, so it is compared by {@link phoneKey}, and a number two live accounts share
+   * matches nobody (that sign-in fails exactly like a wrong password; use the email).
+   */
+  private async findUserByPhone(raw: string) {
+    const key = phoneKey(raw);
+    if (!key) return null;
+    const rows = await this.db.user.findMany({
+      where: { phone: { not: null }, deleted_at: null },
+      select: { id: true, phone: true },
+    });
+    const [hit, ...others] = rows.filter((u) => phoneKey(u.phone) === key);
+    if (!hit || others.length) return null;
+    return this.db.user.findUnique({ where: { id: hit.id }, include: SIGN_IN_INCLUDE });
   }
 
   findUserById(id: bigint) {

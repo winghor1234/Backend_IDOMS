@@ -5,6 +5,7 @@ import { paginationQuery } from '@/common/utils/pagination';
 import { sortQuery } from '@/common/utils/sorting';
 import { companyFieldsSchema } from '@/modules/companies/company.schema';
 import { placeFields } from '@/modules/geo/geo.schema';
+import { COMPLIANCE } from '@/modules/projects/project.rules';
 
 export const SECTORS = ['ENERGY', 'MINING', 'FACTORY', 'AGRICULTURE', 'OTHER'] as const;
 export const PROJECT_STATUSES = ['DRAFT', 'PENDING_REVIEW', 'RETURNED', 'ACTIVE', 'SUSPENDED', 'CLOSED'] as const;
@@ -38,6 +39,8 @@ export const listProjectsQuery = paginationQuery.extend({
   /** Only projects whose business license expires within N days (BU-12 highlight). */
   expiring_within_days: z.coerce.number().int().min(1).max(3650).optional(),
   mine: queryBool.optional(),
+  /** This year's audit verdict (WAIT = not assessed). */
+  compliance: z.enum(COMPLIANCE).optional(),
   ...sortQuery(PROJECT_SORT_FIELDS, 'updated_at'),
 });
 

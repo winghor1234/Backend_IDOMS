@@ -1,54 +1,53 @@
-/** Money is a decimal STRING on the wire (sums can exceed 2^53). */
-export interface Money {
-  total: string;
+import type { ReportExportStatus, ReportFormat, ReportKind, Sector } from '@/generated/prisma/client';
+import type { Compliance } from '@/modules/reports/report.rules';
+
+/** One business (project) in the chosen period. Money is a decimal STRING (sums can pass 2^53). */
+export interface ReportRow {
+  project_id: bigint;
+  code: string;
+  name: string;
+  company: string;
+  tin: string;
+  sector: Sector;
+  province: string | null;
+  district: string | null;
+  compliance: Compliance;
+  score: number | null;
+  billed: string;
   paid: string;
   pending: string;
-  outstanding: string;
+  owed: string;
+  chased: number;
+  overdue: string;
+  overdue_days: number;
+  verified: string;
+  verifying: string;
+  main_bank: string | null;
+  sent: number;
+  failed: number;
+  channels: string[];
 }
 
-export interface CollectionGroup extends Money {
-  /** Sector code (ENERGY …) or province name; `-` = not set. */
-  key: string;
-  companies: number;
-  chased_companies: number;
-  obligations: number;
-}
-
-export interface CollectionReport {
+export interface ReportData {
   as_of: string;
-  group: 'sector' | 'province';
-  from: string | null;
-  to: string | null;
-  totals: Money & {
-    companies: number;
-    groups: number;
-    obligations: number;
-    paid_companies: number;
-    chased_companies: number;
-  };
-  groups: CollectionGroup[];
+  from: string;
+  to: string;
+  rows: ReportRow[];
+  /** Verified money per month of the period ("ຍອດຮັບຕໍ່ເດືອນ"); month = 1–12. */
+  months: { month: number; received: string }[];
 }
 
-export interface CollectionCompany extends Money {
-  company: { id: bigint; name: string; tin: string };
-  /** The OTHER dimension: the province when grouped by sector, and vice versa. */
-  other: string;
-  chased: boolean;
-  obligations: {
-    id: bigint;
-    code: string;
-    type: string;
-    status: string;
-    amount: string;
-    paid: string;
-    last_action: string | null;
-    last_at: string | null;
-  }[];
-}
-
-export interface CollectionDetail {
-  group: 'sector' | 'province';
-  key: string;
-  totals: Money & { companies: number; chased_companies: number };
-  companies: CollectionCompany[];
+export interface ExportItem {
+  id: bigint;
+  kind: ReportKind;
+  format: ReportFormat;
+  file_name: string;
+  filters: unknown;
+  filter_label: string;
+  rows: number;
+  /** READY / FAILED, or EXPIRED once the 30 days are over. */
+  status: ReportExportStatus | 'EXPIRED';
+  error: string | null;
+  created_by: string | null;
+  created_at: string;
 }

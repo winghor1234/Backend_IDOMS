@@ -26,6 +26,10 @@ export const AUDIT_ENTITY = {
   REMINDER_RULE: 'reminder_rule',
   OUTBOUND_MESSAGE: 'outbound_message',
   IMPORT_JOB: 'import_job',
+  // ກວດສອບ (design `Aud`): a compliance audit of a business — opened, assessed, sent, reopened.
+  AUDIT: 'audit',
+  AUDIT_CRITERION: 'audit_criterion',
+  COMPLAINT: 'complaint',
 
   // One outbound email or WhatsApp message. Audited only for the platform console's Retry —
   // sending is machine-driven and far too voluminous to record, but a STAFFER deciding to
@@ -52,6 +56,9 @@ const ENTITY_ROUTES: Partial<Record<AuditEntity, string>> = {
   [AUDIT_ENTITY.REMINDER_RULE]: '/messaging/settings',
   [AUDIT_ENTITY.OUTBOUND_MESSAGE]: '/messaging/history/:id',
   [AUDIT_ENTITY.IMPORT_JOB]: '/imports/:id',
+  [AUDIT_ENTITY.AUDIT]: '/audits/:id',
+  [AUDIT_ENTITY.AUDIT_CRITERION]: '/audits/criteria',
+  [AUDIT_ENTITY.COMPLAINT]: '/complaints/:id',
 };
 
 /** The portal path for a record, or null when this type has no page of its own. */

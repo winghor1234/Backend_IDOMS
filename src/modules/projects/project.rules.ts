@@ -84,3 +84,17 @@ export const canSuspend = (s: ProjectStatus): boolean => s === 'ACTIVE';
 export const canReactivate = (s: ProjectStatus): boolean => s === 'SUSPENDED';
 
 export const isEditable = (s: ProjectStatus): boolean => EDITABLE.includes(s);
+
+/** ການປະຕິບັດຕາມ: this year's latest audit verdict, WAIT = not assessed yet. */
+export const COMPLIANCE = ['OK', 'PARTIAL', 'NON', 'WAIT'] as const;
+export type Compliance = (typeof COMPLIANCE)[number];
+
+/** Which project ids a compliance filter keeps, from the verdicts keyed by project id. */
+export function complianceIds(
+  verdicts: ReadonlyMap<string, { verdict: string | null }>,
+  want: Compliance,
+): { idIn?: bigint[]; idNotIn?: bigint[] } {
+  const assessed = [...verdicts.entries()].filter(([, v]) => v.verdict);
+  if (want === 'WAIT') return { idNotIn: assessed.map(([id]) => BigInt(id)) };
+  return { idIn: assessed.filter(([, v]) => v.verdict === want).map(([id]) => BigInt(id)) };
+}

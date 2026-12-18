@@ -55,7 +55,7 @@ export const INSPECTION_CODES = [
   'payments.verify', // confirm a payment + receipt, or ask for evidence (ຝ່າຍການເງິນ)
   'certificates.read', // certificates (ໃບຢັ້ງຢືນ) — read
   'certificates.issue', // issue (valid at once) or revoke a certificate (ຫົວໜ້າ, ຝ່າຍການເງິນ)
-  'reports.read', // ລາຍງານ — collection by sector / province, Excel export (every role)
+  'reports.read', // ລາຍງານ — 7 reports, Excel / PDF exports (every role)
   'approvals.read', // the shared approval queue
   'geo.manage', // ພູມສາດ — add / edit / deactivate / delete areas (administrator; everyone reads)
   'branches.manage', // ສາຂາ — branches + branch heads (administrator; everyone reads the picker)
@@ -65,6 +65,13 @@ export const INSPECTION_CODES = [
   'messaging.send', // create / schedule / cancel / retry a notification, fix a recipient (ຝ່າຍຕິດຕາມພັນທະ)
   'messaging.manage', // templates, reminder rules and channel settings (administrator)
   'imports.run', // ນຳເຂົ້າ Excel — upload / check / confirm (ຕິດຕາມ, ການເງິນ, admin); each type also needs its own code
+  'audits.read', // ກວດສອບ ແລະການປະຕິບັດຕາມ — overview, list, detail, criteria, history (every staff role)
+  'audits.manage', // open / edit / assess / reopen an audit, evidence, close findings (ຝ່າຍກວດກາ, ຫົວໜ້າ)
+  'audits.criteria', // the criteria library and verdict thresholds (administrator)
+  'complaints.read', // ຄຳຮ້ອງທຸກ — overview, list, detail, report (every staff role but finance)
+  'complaints.manage', // record / edit / receive / review / link / close; sees anonymous complainants (ເຈົ້າໜ້າທີ່ຮັບຄຳຮ້ອງ)
+  'complaints.assign', // assign an officer, reject (ຮັບຄຳຮ້ອງ, ຝ່າຍກວດກາ, ຫົວໜ້າ)
+  'complaints.work', // investigate: start, entries, resolve — as the assigned officer (ຮັບຄຳຮ້ອງ, ຝ່າຍກວດກາ)
 ];
 
 const CATALOG = definePermissionCatalog({
@@ -121,6 +128,8 @@ export const SYSTEM_ROLES: RoleSeed[] = [
       'messaging.read',
       'messaging.send',
       'imports.run',
+      'audits.read',
+      'complaints.read',
     ],
   },
   // Reviewer (step 2) and approver (step 3) are separate roles (ANALYSIS-v2 §2): the inspector
@@ -131,6 +140,7 @@ export const SYSTEM_ROLES: RoleSeed[] = [
     description: 'Inspection: checks obligations, escalations and objections (REVIEWER step); may return them.',
     grants: [
       ...MEMBER_GRANTS,
+      'platform.files.upload',
       'projects.read',
       'obligations.read',
       'obligations.review',
@@ -138,6 +148,11 @@ export const SYSTEM_ROLES: RoleSeed[] = [
       'reports.read',
       'approvals.read',
       'messaging.read',
+      'audits.read',
+      'audits.manage',
+      'complaints.read',
+      'complaints.assign',
+      'complaints.work',
     ],
   },
   {
@@ -146,6 +161,7 @@ export const SYSTEM_ROLES: RoleSeed[] = [
     description: 'Head: approves obligations, escalations and objections; issues / revokes certificates (APPROVER step).',
     grants: [
       ...MEMBER_GRANTS,
+      'platform.files.upload',
       'projects.read',
       'obligations.read',
       'obligations.approve',
@@ -155,6 +171,10 @@ export const SYSTEM_ROLES: RoleSeed[] = [
       'certificates.issue',
       'approvals.read',
       'messaging.read',
+      'audits.read',
+      'audits.manage',
+      'complaints.read',
+      'complaints.assign',
     ],
   },
   {
@@ -173,12 +193,31 @@ export const SYSTEM_ROLES: RoleSeed[] = [
       'approvals.read',
       'messaging.read',
       'imports.run',
+      'audits.read',
     ],
   },
   {
     id: 'role_executive',
     name: 'ຜູ້ບໍລິຫານ',
     description: 'Executive: read-only — the dashboard, projects, obligations and finance figures.',
-    grants: [...MEMBER_GRANTS, 'projects.read', 'obligations.read', 'payments.read', 'certificates.read', 'reports.read', 'messaging.read'],
+    grants: [...MEMBER_GRANTS, 'projects.read', 'obligations.read', 'payments.read', 'certificates.read', 'reports.read', 'messaging.read', 'audits.read', 'complaints.read'],
+  },
+  // ເຈົ້າໜ້າທີ່ຮັບຄຳຮ້ອງ (design `Cmp` persona "complaint"): records complaints and follows them through.
+  {
+    id: 'role_complaint',
+    name: 'ເຈົ້າໜ້າທີ່ຮັບຄຳຮ້ອງ',
+    description: 'Complaints desk: records, receives, assigns, investigates and closes complaints; may notify businesses.',
+    grants: [
+      ...MEMBER_GRANTS,
+      'platform.files.upload',
+      'projects.read',
+      'audits.read',
+      'messaging.read',
+      'messaging.send',
+      'complaints.read',
+      'complaints.manage',
+      'complaints.assign',
+      'complaints.work',
+    ],
   },
 ];

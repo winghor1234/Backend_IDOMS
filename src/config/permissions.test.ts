@@ -143,7 +143,7 @@ describe('permission catalog integrity', () => {
     expect(bad).toEqual([]);
   });
 
-  it('ships Owner and Admin plus the five obligation-tracking roles', () => {
+  it('ships Owner and Admin, the five obligation-tracking roles and the complaints desk', () => {
     expect(SYSTEM_ROLES.map((r) => r.name)).toEqual([
       'Owner',
       'Admin',
@@ -152,6 +152,7 @@ describe('permission catalog integrity', () => {
       'ຫົວໜ້າ (ຜູ້ອະນຸມັດ)',
       'ຝ່າຍການເງິນ',
       'ຜູ້ບໍລິຫານ',
+      'ເຈົ້າໜ້າທີ່ຮັບຄຳຮ້ອງ',
     ]);
   });
 

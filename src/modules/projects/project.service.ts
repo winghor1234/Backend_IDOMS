@@ -14,6 +14,8 @@ import { companyService, type CompanyService } from '@/modules/companies/company
 import { geoService, type GeoService, placeOf, withoutPlace } from '@/modules/geo/geo.service';
 import { type ApprovalService, approvalService, type Decision, type DecisionOutcome } from '@/modules/approvals/approval.service';
 import { obligationService, type ObligationService } from '@/modules/obligations/obligation.service';
+import { auditReportService } from '@/modules/audits/audit-report.service';
+import { complaintService } from '@/modules/complaints/complaint.service';
 import {
   type ProjectDetailRow,
   type ProjectListRow,
@@ -24,6 +26,7 @@ import {
   alignPayMethod,
   canReactivate,
   canSuspend,
+  complianceIds,
   DELETABLE,
   isEditable,
   missingRequired,
@@ -79,7 +82,11 @@ const isoDateOrNull = (d: Date | null): string | null => (d ? isoDate(d) : null)
 const parseOptionalDate = (s: string | null | undefined): Date | null | undefined =>
   s === undefined ? undefined : s === null ? null : parseDate(s);
 
-function toListItem(p: ProjectListRow, owed: Map<string, bigint>): ProjectListItem {
+type Verdicts = Map<string, { verdict: string | null; score: number | null }>;
+const NOT_ASSESSED = { verdict: null, score: null };
+const thisYear = () => new Date().getUTCFullYear();
+
+function toListItem(p: ProjectListRow, owed: Map<string, bigint>, verdicts: Verdicts): ProjectListItem {
   return {
     id: p.id,
     code: p.code,
@@ -95,6 +102,7 @@ function toListItem(p: ProjectListRow, owed: Map<string, bigint>): ProjectListIt
     company: p.company,
     license_expiry_date: isoDateOrNull(p.licenses[0]?.expiry_date ?? null),
     owed: (owed.get(p.id.toString()) ?? 0n).toString(),
+    compliance: verdicts.get(p.id.toString()) ?? NOT_ASSESSED,
     updated_at: p.updated_at.toISOString(),
   };
 }
@@ -178,15 +186,17 @@ export class ProjectService {
   ) {}
 
   private async rows(organizationId: bigint, userId: bigint, query: ExportProjectsQuery, limit: number, offset: number) {
+    const verdicts = await auditReportService.verdicts(organizationId, thisYear());
     const [rows, total] = await this.repo.list(organizationId, {
       ...query,
+      ...(query.compliance ? complianceIds(verdicts, query.compliance) : {}),
       limit,
       offset,
       expiresBefore: query.expiring_within_days ? new Date(Date.now() + query.expiring_within_days * DAY_MS) : undefined,
       createdBy: query.mine ? userId : undefined,
     });
     const owed = await this.obligations.owedByProject(organizationId, rows.map((r) => r.id));
-    return { items: rows.map((r) => toListItem(r, owed)), total };
+    return { items: rows.map((r) => toListItem(r, owed, verdicts)), total };
   }
 
   async list(organizationId: bigint, userId: bigint, query: ListProjectsQuery): Promise<Paginated<ProjectListItem>> {
@@ -196,7 +206,10 @@ export class ProjectService {
 
   /** Tab counts: all, active, license expiring within `EXPIRING_DAYS`, switched off, drafts. */
   async summary(organizationId: bigint): Promise<ProjectSummary> {
-    const { byStatus, expiring } = await this.repo.summary(organizationId, new Date(Date.now() + EXPIRING_DAYS * DAY_MS));
+    const [{ byStatus, expiring }, verdicts] = await Promise.all([
+      this.repo.summary(organizationId, new Date(Date.now() + EXPIRING_DAYS * DAY_MS)),
+      auditReportService.verdicts(organizationId, thisYear()),
+    ]);
     const count = (...s: ProjectStatus[]) => byStatus.filter((r) => s.includes(r.status)).reduce((n, r) => n + r.count, 0);
     return {
       all: byStatus.reduce((n, r) => n + r.count, 0),
@@ -205,6 +218,7 @@ export class ProjectService {
       suspended: count('SUSPENDED'),
       pending: count('PENDING_REVIEW'),
       draft: count('DRAFT', 'RETURNED'),
+      non: [...verdicts.values()].filter((v) => v.verdict === 'NON').length,
     };
   }
 
@@ -281,11 +295,13 @@ export class ProjectService {
   }
 
   private async toDetail(organizationId: bigint, p: ProjectDetailRow): Promise<ProjectDetailView> {
-    const [company, fileMeta, owed, approval] = await Promise.all([
+    const [company, fileMeta, owed, approval, verdicts, complaints] = await Promise.all([
       this.companies.get(organizationId, p.company_id),
       fileRefs.metaOf(organizationId, p.documents.map((d) => d.file_id)),
       this.obligations.owedByProject(organizationId, [p.id]),
       this.approvals.latestForEntity(organizationId, ENTITY, p.id),
+      auditReportService.verdicts(organizationId, thisYear(), [p.id]),
+      complaintService.openOfProject(organizationId, p.id),
     ]);
     const contact = company.primary_contact;
     const sections = sectionsOf({
@@ -337,6 +353,8 @@ export class ProjectService {
       })),
       schedule: toScheduleView(p.schedules[0]),
       owed: (owed.get(p.id.toString()) ?? 0n).toString(),
+      compliance: verdicts.get(p.id.toString()) ?? NOT_ASSESSED,
+      open_complaints: complaints.length,
       approval,
       suspended_reason: p.suspended_reason,
       suspended_at: p.suspended_at?.toISOString() ?? null,
