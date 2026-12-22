@@ -1,4 +1,5 @@
 import { NotFoundError } from '@/common/errors';
+import type { DataScope } from '@/common/access/data-scope';
 import { fileRefs } from '@/common/files/file-ref.repository';
 import { actorNames } from '@/common/people/actor-name.repository';
 import { isoDate } from '@/common/utils/date-only';
@@ -59,10 +60,10 @@ export class ExtensionService {
     private readonly approvals: Pick<ApprovalService, 'get'> = approvalService,
   ) {}
 
-  async list(organizationId: bigint, q: ListExtensionsQuery): Promise<ExtensionList> {
+  async list(organizationId: bigint, scope: DataScope, q: ListExtensionsQuery): Promise<ExtensionList> {
     const [[rows, total], counts] = await Promise.all([
-      this.repo.list(organizationId, q, q),
-      this.repo.countByStatus(organizationId, q),
+      this.repo.list(organizationId, scope, q, q),
+      this.repo.countByStatus(organizationId, scope, q),
     ]);
     const byTab = Object.fromEntries(EXTENSION_TABS.map((t) => [t, 0])) as Record<(typeof EXTENSION_TABS)[number], number>;
     for (const c of counts) byTab[tabOf(c.status)] += c._count._all;
@@ -96,8 +97,8 @@ export class ExtensionService {
     };
   }
 
-  async options(organizationId: bigint, q?: string): Promise<{ items: ExtensionOption[] }> {
-    const rows = await this.repo.options(organizationId, q);
+  async options(organizationId: bigint, scope: DataScope, q?: string): Promise<{ items: ExtensionOption[] }> {
+    const rows = await this.repo.options(organizationId, scope, q);
     return {
       items: rows.map((o) => ({
         id: o.id,
@@ -121,8 +122,8 @@ export class ExtensionService {
     return this.get(organizationId, id);
   }
 
-  async exportXlsx(organizationId: bigint, f: ExtensionFilters): Promise<XlsxExport> {
-    const [rows] = await this.repo.list(organizationId, f, { limit: EXPORT_LIMIT, offset: 0 });
+  async exportXlsx(organizationId: bigint, scope: DataScope, f: ExtensionFilters): Promise<XlsxExport> {
+    const [rows] = await this.repo.list(organizationId, scope, f, { limit: EXPORT_LIMIT, offset: 0 });
     return {
       filename: `extension-requests-${isoDate(new Date())}.xlsx`,
       sheets: [

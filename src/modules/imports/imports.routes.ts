@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { broadcastWrites } from '@/common/realtime/data-changed';
 import { asyncHandler } from '@/common/utils/asyncHandler';
 import { authGuard, requirePermission, validate } from '@/common/middleware';
+import { scopedById } from '@/modules/branches/branch-scope.middleware';
 import { importsController as c } from '@/modules/imports/imports.controller';
 import {
   commitSchema,
@@ -24,6 +25,7 @@ import { uploadImportFile } from '@/modules/imports/import.upload';
  */
 export const importsRoutes = Router();
 importsRoutes.use(broadcastWrites('imports'));
+importsRoutes.use('/:id', ...scopedById('import'));
 
 const run = [authGuard, requirePermission('imports.run')];
 const byId = validate({ params: idParam });

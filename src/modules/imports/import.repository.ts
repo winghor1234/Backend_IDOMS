@@ -14,7 +14,11 @@ export interface CheckWrite {
 }
 const CHUNK = 1000;
 
+/** Jobs started by these people only (a provincial user's branch); undefined = everyone's. */
+const startedBy = (by?: bigint[]): Prisma.ImportJobWhereInput => (by ? { created_by: { in: by } } : {});
+
 export interface JobFilters {
+  by?: bigint[];
   q?: string;
   type?: ImportType;
   /** OPEN = not finished yet (no result). */
@@ -122,22 +126,22 @@ export class ImportRepository extends BaseRepository {
     ]);
   }
 
-  recent(organizationId: bigint, take: number) {
-    return this.db.importJob.findMany({ where: { organization_id: organizationId }, orderBy: { created_at: 'desc' }, take });
+  recent(organizationId: bigint, by: bigint[] | undefined, take: number) {
+    return this.db.importJob.findMany({ where: { organization_id: organizationId, ...startedBy(by) }, orderBy: { created_at: 'desc' }, take });
   }
 
   /** The newest finished import of each type ("ຄັ້ງຫຼ້າສຸດ"). */
-  lastOfType(organizationId: bigint, type: ImportType) {
+  lastOfType(organizationId: bigint, by: bigint[] | undefined, type: ImportType) {
     return this.db.importJob.findFirst({
-      where: { organization_id: organizationId, type, status: 'IMPORTED' },
+      where: { organization_id: organizationId, ...startedBy(by), type, status: 'IMPORTED' },
       orderBy: { imported_at: 'desc' },
       select: { code: true, imported_at: true },
     });
   }
 
-  monthTotals(organizationId: bigint, from: Date) {
+  monthTotals(organizationId: bigint, by: bigint[] | undefined, from: Date) {
     return this.db.importJob.aggregate({
-      where: { organization_id: organizationId, created_at: { gte: from } },
+      where: { organization_id: organizationId, ...startedBy(by), created_at: { gte: from } },
       _count: true,
       _sum: { imported_rows: true, total_rows: true },
     });
@@ -155,6 +159,7 @@ export class ImportRepository extends BaseRepository {
   private jobWhere(organizationId: bigint, f: JobFilters): Prisma.ImportJobWhereInput {
     return {
       organization_id: organizationId,
+      ...startedBy(f.by),
       ...(f.type ? { type: f.type } : {}),
       ...(f.result === 'OPEN' ? { result: null } : f.result ? { result: f.result } : {}),
       ...(f.q

@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { dataScopeOf } from '@/modules/branches/branch-scope.middleware';
 import type { ImportType } from '@/generated/prisma/client';
 import { permissionCodesOf } from '@/access';
 import { BadRequestError } from '@/common/errors';
@@ -14,10 +15,10 @@ const id = (req: Request) => idOf(req, 'id');
 
 export const importsController = {
   async summary(req: Request, res: Response): Promise<void> {
-    res.json(await importReportService.summary(orgOf(req), await permissionCodesOf(req)));
+    res.json(await importReportService.summary(orgOf(req), await dataScopeOf(req), await permissionCodesOf(req)));
   },
   async list(req: Request, res: Response): Promise<void> {
-    res.json(await importReportService.list(orgOf(req), queryOf<ListImportsQuery>(req)));
+    res.json(await importReportService.list(orgOf(req), await dataScopeOf(req), queryOf<ListImportsQuery>(req)));
   },
   async template(req: Request, res: Response): Promise<void> {
     await sendXlsx(res, importReportService.template(req.params.type as ImportType));

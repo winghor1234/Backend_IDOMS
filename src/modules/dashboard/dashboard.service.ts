@@ -1,7 +1,9 @@
 import { isoDate, todayUtc } from '@/common/utils/date-only';
+import type { DataScope } from '@/common/access/data-scope';
 import { type ApprovalService, approvalService } from '@/modules/approvals/approval.service';
 import type { ApprovalRequestView } from '@/modules/approvals/approval.types';
 import { AUDIT_TABS, type AuditTab } from '@/modules/audits/audit.rules';
+import { type BranchScopeService, branchScopeService } from '@/modules/branches/branch-scope.service';
 import { auditReportService } from '@/modules/audits/audit-report.service';
 import { certificateService } from '@/modules/certificates/certificate.service';
 import { complaintReportService } from '@/modules/complaints/complaint-report.service';
@@ -38,6 +40,8 @@ import type { ObligationStatus } from '@/generated/prisma/client';
 export interface Viewer {
   userId: bigint;
   perms: readonly string[];
+  /** The viewer's branch data scope — every figure and task stays inside it. */
+  scope: DataScope;
 }
 
 const UNSENT: readonly ObligationStatus[] = ['DRAFT', 'REVIEW', 'RETURNED'];
@@ -65,28 +69,35 @@ function stepWindow(r: ApprovalRequestView): { start: Date; due: Date } {
 export class DashboardService {
   constructor(
     private readonly repo: DashboardRepository = dashboardRepository,
-    private readonly approvals: ApprovalService = approvalService,
+    private readonly approvals: Pick<ApprovalService, 'pending'> = approvalService,
+    private readonly branches: Pick<BranchScopeService, 'approvalWhere'> = branchScopeService,
   ) {}
+
+  /** Open approval requests of the viewer's branch (central approvers have the all-branch scope). */
+  private async pendingFor(organizationId: bigint, v: Viewer): Promise<ApprovalRequestView[]> {
+    return this.approvals.pending(organizationId, await this.branches.approvalWhere(organizationId, v.scope));
+  }
 
   async summary(organizationId: bigint, v: Viewer): Promise<DashboardSummary> {
     const has = (code: string) => v.perms.includes(code);
     const today = todayUtc();
-    const pending = has('approvals.read') ? this.approvals.pending(organizationId) : null;
+    const s = v.scope;
+    const pending = has('approvals.read') ? this.pendingFor(organizationId, v) : null;
     const [branch, businesses, obligations, approvals, payments, audits, complaints, messages] = await Promise.all([
       this.repo.branchOf(organizationId, v.userId),
-      when(has('projects.read'), () => this.repo.businesses(organizationId)),
-      when(has('obligations.read'), () => this.obligationFigures(organizationId, today)),
+      when(has('projects.read'), () => this.repo.businesses(organizationId, s)),
+      when(has('obligations.read'), () => this.obligationFigures(organizationId, s, today)),
       when(pending !== null, async () => this.approvalFigures((await pending) ?? [], v)),
-      when(has('payments.read'), () => this.paymentFigures(organizationId)),
-      when(has('audits.read'), () => this.auditFigures(organizationId, today)),
-      when(has('complaints.read'), () => this.complaintFigures(organizationId)),
-      when(has('messaging.read'), async () => ({ failed: (await this.repo.failedMessages(organizationId))._count._all })),
+      when(has('payments.read'), () => this.paymentFigures(organizationId, s)),
+      when(has('audits.read'), () => this.auditFigures(organizationId, s, today)),
+      when(has('complaints.read'), () => this.complaintFigures(organizationId, s)),
+      when(has('messaging.read'), async () => ({ failed: (await this.repo.failedMessages(organizationId, s))._count._all })),
     ]);
     return { branch, businesses, obligations, approvals, payments, audits, complaints, messages };
   }
 
-  private async obligationFigures(organizationId: bigint, today: Date): Promise<ObligationFigures> {
-    const [byStatus, overdue, soon, firstReturned, upcoming] = await this.repo.obligations(organizationId, today, DUE_SOON_DAYS);
+  private async obligationFigures(organizationId: bigint, s: DataScope, today: Date): Promise<ObligationFigures> {
+    const [byStatus, overdue, soon, firstReturned, upcoming] = await this.repo.obligations(organizationId, s, today, DUE_SOON_DAYS);
     const stages = STAGE_STATUSES.map(() => ({ count: 0, amount: 0n }));
     let owedCount = 0;
     let owed = 0n;
@@ -142,13 +153,13 @@ export class DashboardService {
     };
   }
 
-  private async paymentFigures(organizationId: bigint): Promise<PaymentFigures> {
-    const s = await financeReportService.summary(organizationId);
+  private async paymentFigures(organizationId: bigint, scope: DataScope): Promise<PaymentFigures> {
+    const s = await financeReportService.summary(organizationId, scope);
     return { waiting: s.waiting, received_month: s.received_month, months: s.months };
   }
 
-  private async auditFigures(organizationId: bigint, today: Date): Promise<AuditFigures> {
-    const [open, late, waiting, waitingNames, projects] = await this.repo.audits(organizationId, today);
+  private async auditFigures(organizationId: bigint, s: DataScope, today: Date): Promise<AuditFigures> {
+    const [open, late, waiting, waitingNames, projects] = await this.repo.audits(organizationId, s, today);
     const verdicts = await auditReportService.verdicts(
       organizationId,
       today.getUTCFullYear(),
@@ -171,10 +182,10 @@ export class DashboardService {
     };
   }
 
-  private async complaintFigures(organizationId: bigint): Promise<ComplaintFigures> {
+  private async complaintFigures(organizationId: bigint, scope: DataScope): Promise<ComplaintFigures> {
     const [s, [linked, first]] = await Promise.all([
-      complaintReportService.summary(organizationId),
-      this.repo.linkedComplaints(organizationId),
+      complaintReportService.summary(organizationId, scope),
+      this.repo.linkedComplaints(organizationId, scope),
     ]);
     return {
       new: s.counts.NEW,
@@ -192,14 +203,14 @@ export class DashboardService {
     const today = todayUtc();
     const lists = await Promise.all([
       when(has('approvals.read'), () => this.approvalTasks(organizationId, v)),
-      when(has('obligations.manage'), () => this.obligationTasks(organizationId, today)),
-      when(has('projects.manage'), () => this.projectTasks(organizationId)),
-      when(has('payments.verify'), () => this.verifyTasks(organizationId, v.userId)),
-      when(has('payments.record'), () => this.evidenceTasks(organizationId)),
-      when(has('certificates.issue'), () => this.certificateTasks(organizationId)),
+      when(has('obligations.manage'), () => this.obligationTasks(organizationId, v.scope, today)),
+      when(has('projects.manage'), () => this.projectTasks(organizationId, v.scope)),
+      when(has('payments.verify'), () => this.verifyTasks(organizationId, v)),
+      when(has('payments.record'), () => this.evidenceTasks(organizationId, v.scope)),
+      when(has('certificates.issue'), () => this.certificateTasks(organizationId, v.scope)),
       when(has('audits.manage'), () => this.auditTasks(organizationId, v.userId)),
       when(has('complaints.read'), () => this.complaintTasks(organizationId, v)),
-      when(has('messaging.send'), () => this.messageTasks(organizationId)),
+      when(has('messaging.send'), () => this.messageTasks(organizationId, v.scope)),
     ]);
     const items = lists
       .flatMap((l) => l ?? [])
@@ -228,7 +239,7 @@ export class DashboardService {
   }
 
   private async approvalTasks(organizationId: bigint, v: Viewer): Promise<TaskInput[]> {
-    const views = await this.approvals.pending(organizationId);
+    const views = await this.pendingFor(organizationId, v);
     return views
       .filter((r) => canDecide(r, v.userId, v.perms))
       .map((r) => ({
@@ -243,10 +254,10 @@ export class DashboardService {
       }));
   }
 
-  private async obligationTasks(organizationId: bigint, today: Date): Promise<TaskInput[]> {
+  private async obligationTasks(organizationId: bigint, s: DataScope, today: Date): Promise<TaskInput[]> {
     const [overdue, returned] = await Promise.all([
-      this.repo.overdueObligations(organizationId, today),
-      this.repo.returnedObligations(organizationId),
+      this.repo.overdueObligations(organizationId, s, today),
+      this.repo.returnedObligations(organizationId, s),
     ]);
     return [
       ...overdue.map((o): TaskInput => ({
@@ -273,8 +284,8 @@ export class DashboardService {
     ];
   }
 
-  private async projectTasks(organizationId: bigint): Promise<TaskInput[]> {
-    return (await this.repo.returnedProjects(organizationId)).map((p) => ({
+  private async projectTasks(organizationId: bigint, s: DataScope): Promise<TaskInput[]> {
+    return (await this.repo.returnedProjects(organizationId, s)).map((p) => ({
       key: `p${p.id}`,
       kind: 'FIX_PROJECT',
       ref_id: p.id,
@@ -285,8 +296,8 @@ export class DashboardService {
     }));
   }
 
-  private async verifyTasks(organizationId: bigint, userId: bigint): Promise<TaskInput[]> {
-    return (await this.repo.paymentsToVerify(organizationId, userId)).map((p) => ({
+  private async verifyTasks(organizationId: bigint, v: Viewer): Promise<TaskInput[]> {
+    return (await this.repo.paymentsToVerify(organizationId, v.scope, v.userId)).map((p) => ({
       key: `v${p.id}`,
       kind: 'VERIFY_PAYMENT',
       ref_id: p.id,
@@ -298,8 +309,8 @@ export class DashboardService {
     }));
   }
 
-  private async evidenceTasks(organizationId: bigint): Promise<TaskInput[]> {
-    return (await this.repo.paymentsNeedingEvidence(organizationId)).map((p) => ({
+  private async evidenceTasks(organizationId: bigint, s: DataScope): Promise<TaskInput[]> {
+    return (await this.repo.paymentsNeedingEvidence(organizationId, s)).map((p) => ({
       key: `e${p.id}`,
       kind: 'RESUBMIT_PAYMENT',
       ref_id: p.id,
@@ -311,8 +322,8 @@ export class DashboardService {
     }));
   }
 
-  private async certificateTasks(organizationId: bigint): Promise<TaskInput[]> {
-    const ready = await certificateService.ready(organizationId, { limit: 50, offset: 0 });
+  private async certificateTasks(organizationId: bigint, s: DataScope): Promise<TaskInput[]> {
+    const ready = await certificateService.ready(organizationId, s, { limit: 50, offset: 0 });
     return ready.items.map((o) => {
       const closed = o.closed_at ? new Date(o.closed_at) : new Date();
       return {
@@ -342,7 +353,7 @@ export class DashboardService {
   }
 
   private async complaintTasks(organizationId: bigint, v: Viewer): Promise<TaskInput[]> {
-    const rows = await this.repo.actionableComplaints(organizationId);
+    const rows = await this.repo.actionableComplaints(organizationId, v.scope);
     return rows.flatMap((c): TaskInput[] => {
       const step = complaintStep(c, v.userId, v.perms);
       if (!step) return [];
@@ -363,8 +374,8 @@ export class DashboardService {
     });
   }
 
-  private async messageTasks(organizationId: bigint): Promise<TaskInput[]> {
-    const failed = await this.repo.failedMessages(organizationId);
+  private async messageTasks(organizationId: bigint, s: DataScope): Promise<TaskInput[]> {
+    const failed = await this.repo.failedMessages(organizationId, s);
     const since = failed._min.updated_at;
     if (!failed._count._all || !since) return [];
     return [{ key: 'failed', kind: 'FAILED_MESSAGES', ref_id: 0n, count: failed._count._all, start: since, due: addDays(since, 1) }];

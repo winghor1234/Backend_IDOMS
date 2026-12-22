@@ -6,6 +6,7 @@ import { branchController } from '@/modules/branches/branch.controller';
 import {
   addManagerSchema,
   branchCheckQuery,
+  branchOptionsQuery,
   branchIdParam,
   branchManagerParam,
   createBranchSchema,
@@ -24,7 +25,7 @@ const read = [authGuard, loadUserOrg];
 const manage = [authGuard, requirePermission('branches.manage')];
 
 // Literal paths BEFORE `/:id`.
-branchRoutes.get('/options', ...read, asyncHandler(branchController.options));
+branchRoutes.get('/options', ...read, validate({ query: branchOptionsQuery }), asyncHandler(branchController.options));
 branchRoutes.get('/check', ...manage, validate({ query: branchCheckQuery }), asyncHandler(branchController.check));
 branchRoutes.get('/', ...manage, validate({ query: listBranchesQuery }), asyncHandler(branchController.list));
 branchRoutes.post('/', ...manage, validate({ body: createBranchSchema }), asyncHandler(branchController.create));

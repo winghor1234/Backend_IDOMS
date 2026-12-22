@@ -7,12 +7,12 @@ import type { DuplicatesQuery, ListCompaniesQuery } from '@/modules/companies/co
 export const companiesController = {
   /** GET /companies */
   async list(req: Request, res: Response): Promise<void> {
-    res.json(await companyService.list(orgOf(req), queryOf<ListCompaniesQuery>(req)));
+    res.json(await companyService.list(orgOf(req), userOf(req), queryOf<ListCompaniesQuery>(req)));
   },
 
   /** GET /companies/duplicates — TIN / name look-alikes, for the registration form. */
   async duplicates(req: Request, res: Response): Promise<void> {
-    res.json({ items: await companyService.findDuplicates(orgOf(req), queryOf<DuplicatesQuery>(req)) });
+    res.json({ items: await companyService.findDuplicates(orgOf(req), userOf(req), queryOf<DuplicatesQuery>(req)) });
   },
 
   /** GET /companies/:id */

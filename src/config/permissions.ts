@@ -213,6 +213,7 @@ export const SYSTEM_ROLES: RoleSeed[] = [
       'projects.read',
       'audits.read',
       'messaging.read',
+      'reports.read',
       'messaging.send',
       'complaints.read',
       'complaints.manage',

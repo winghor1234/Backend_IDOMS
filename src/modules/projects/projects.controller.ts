@@ -23,7 +23,7 @@ export const projectsController = {
 
   /** GET /projects/summary — the list's tab counts. */
   async summary(req: Request, res: Response): Promise<void> {
-    res.json(await projectService.summary(orgOf(req)));
+    res.json(await projectService.summary(orgOf(req), userOf(req)));
   },
 
   /** GET /projects/export.xlsx — the filtered list (or `ids`) as Excel. */

@@ -1,4 +1,5 @@
 import { type PeriodService, periodService } from '@/modules/periods/period.service';
+import { type BranchScopeService, branchScopeService } from '@/modules/branches/branch-scope.service';
 import { logger } from '@/config/logger';
 import { formatDocumentNo, nextDocumentNo } from '@/common/sequence/document-number';
 import { todayUtc } from '@/common/utils/date-only';
@@ -22,6 +23,7 @@ export class ObligationGenerator {
     private readonly repo: ObligationRepository = obligationRepository,
     private readonly staff: Pick<StaffRepository, 'withPermission'> = staffRepository,
     private readonly periods: Pick<PeriodService, 'dueFor'> = periodService,
+    private readonly scopes: Pick<BranchScopeService, 'whoSees'> = branchScopeService,
   ) {}
 
   /** Create every cycle that has begun by `now`. Returns how many were created. */
@@ -83,7 +85,8 @@ export class ObligationGenerator {
   /** In-app note to the tracking staff: a new obligation is out. */
   private async notify(s: DueSchedule, o: { id: bigint; code: string }) {
     emitDataChanged(s.organization_id, 'obligations');
-    const staff = await this.staff.withPermission(s.organization_id, 'obligations.manage');
+    const holders = await this.staff.withPermission(s.organization_id, 'obligations.manage');
+    const staff = await this.scopes.whoSees(s.organization_id, 'obligation', o.id, holders);
     notifyUsers(
       staff.map((userId) => ({
         organizationId: s.organization_id,

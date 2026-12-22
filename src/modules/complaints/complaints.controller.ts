@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { dataScopeOf } from '@/modules/branches/branch-scope.middleware';
 import { permissionCodesOf } from '@/access';
 import { orgOf, queryOf, userOf } from '@/common/http/auth-context';
 import { idOf } from '@/common/http/params';
@@ -8,32 +9,36 @@ import type { ExportComplaintsQuery, ListComplaintsQuery, ReportQuery } from '@/
 import { type Actor, complaintService as svc } from '@/modules/complaints/complaint.service';
 
 const id = (req: Request) => idOf(req, 'id');
-const actorOf = async (req: Request): Promise<Actor> => ({ userId: userOf(req), perms: await permissionCodesOf(req) });
+const actorOf = async (req: Request): Promise<Actor> => ({
+  userId: userOf(req),
+  perms: await permissionCodesOf(req),
+  scope: await dataScopeOf(req),
+});
 
 export const complaintsController = {
   /** GET /complaints */
   async list(req: Request, res: Response): Promise<void> {
-    res.json(await svc.list(orgOf(req), queryOf<ListComplaintsQuery>(req)));
+    res.json(await svc.list(orgOf(req), await dataScopeOf(req), queryOf<ListComplaintsQuery>(req)));
   },
   /** GET /complaints/export.xlsx */
   async exportXlsx(req: Request, res: Response): Promise<void> {
-    await sendXlsx(res, await svc.exportXlsx(orgOf(req), queryOf<ExportComplaintsQuery>(req)));
+    await sendXlsx(res, await svc.exportXlsx(orgOf(req), await dataScopeOf(req), queryOf<ExportComplaintsQuery>(req)));
   },
   /** GET /complaints/summary */
   async summary(req: Request, res: Response): Promise<void> {
-    res.json(await complaintReportService.summary(orgOf(req)));
+    res.json(await complaintReportService.summary(orgOf(req), await dataScopeOf(req)));
   },
   /** GET /complaints/report */
   async report(req: Request, res: Response): Promise<void> {
-    res.json(await complaintReportService.report(orgOf(req), queryOf<ReportQuery>(req)));
+    res.json(await complaintReportService.report(orgOf(req), await dataScopeOf(req), queryOf<ReportQuery>(req)));
   },
   /** GET /complaints/report.xlsx */
   async reportXlsx(req: Request, res: Response): Promise<void> {
-    await sendXlsx(res, await complaintReportService.reportXlsx(orgOf(req), queryOf<ReportQuery>(req)));
+    await sendXlsx(res, await complaintReportService.reportXlsx(orgOf(req), await dataScopeOf(req), queryOf<ReportQuery>(req)));
   },
   /** GET /complaints/options */
   async options(req: Request, res: Response): Promise<void> {
-    res.json(await complaintReportService.options(orgOf(req), queryOf<{ q?: string }>(req).q));
+    res.json(await complaintReportService.options(orgOf(req), await dataScopeOf(req), queryOf<{ q?: string }>(req).q));
   },
   /** POST /complaints/assign */
   async assign(req: Request, res: Response): Promise<void> {

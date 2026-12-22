@@ -1,4 +1,5 @@
 import type { CollectionAction, ObligationStatus, Prisma, Sector } from '@/generated/prisma/client';
+import type { DataScope } from '@/common/access/data-scope';
 import { AuditAction } from '@/generated/prisma/client';
 import { AUDIT_ENTITY, recordAudit } from '@/common/audit';
 import { BadRequestError, ConflictError, NotFoundError } from '@/common/errors';
@@ -62,7 +63,7 @@ const LETTER_REQUIRED = 'Attach the signed request letter';
 const EXPORT_LIMIT = 5000;
 
 /** The list filters as the repository reads them (one status, a stage, or the chase list). */
-function whereFrom(f: ObligationFilters): ObligationWhere {
+function whereFrom(f: ObligationFilters, scope: DataScope): ObligationWhere {
   const statuses =
     f.status !== undefined
       ? [f.status]
@@ -72,6 +73,7 @@ function whereFrom(f: ObligationFilters): ObligationWhere {
           ? TRACKED
           : undefined;
   return {
+    scope,
     q: f.q,
     statuses,
     project_id: f.project_id,
@@ -143,9 +145,9 @@ export class ObligationService {
     private readonly periods: Pick<PeriodService, 'dueFor'> = periodService,
   ) {}
 
-  async list(organizationId: bigint, query: ListObligationsQuery): Promise<Paginated<ObligationListItem>> {
+  async list(organizationId: bigint, scope: DataScope, query: ListObligationsQuery): Promise<Paginated<ObligationListItem>> {
     const [rows, total] = await this.repo.list(organizationId, {
-      ...whereFrom(query),
+      ...whereFrom(query, scope),
       sort: query.sort,
       order: query.order,
       limit: query.limit,
@@ -174,10 +176,10 @@ export class ObligationService {
   }
 
   /** The list page's figures: count per stage tab, the found total, what is still owed. */
-  async summary(organizationId: bigint, f: ObligationFilters): Promise<ObligationSummary> {
+  async summary(organizationId: bigint, scope: DataScope, f: ObligationFilters): Promise<ObligationSummary> {
     const [{ byStatus, found }, outstanding] = await Promise.all([
-      this.repo.summary(organizationId, whereFrom(f), whereFrom({ ...f, stage: undefined })),
-      this.repo.balanceOf(organizationId, OPEN),
+      this.repo.summary(organizationId, whereFrom(f, scope), whereFrom({ ...f, stage: undefined }, scope)),
+      this.repo.balanceOf(organizationId, scope, OPEN),
     ]);
     const by_stage = STAGE_STATUSES.map(() => 0);
     for (const r of byStatus) {
@@ -193,9 +195,9 @@ export class ObligationService {
   }
 
   /** "ສົ່ງອອກ" — the filtered list (or the ticked rows) as an Excel file with Lao headers. */
-  async exportXlsx(organizationId: bigint, q: ExportObligationsQuery): Promise<XlsxExport> {
+  async exportXlsx(organizationId: bigint, scope: DataScope, q: ExportObligationsQuery): Promise<XlsxExport> {
     const [rows] = await this.repo.list(organizationId, {
-      ...whereFrom(q),
+      ...whereFrom(q, scope),
       ids: q.ids,
       sort: q.sort,
       order: q.order,
@@ -235,8 +237,8 @@ export class ObligationService {
   }
 
   /** Dashboard figures: count + balance per status and per stage, open total, overdue slice. */
-  async stats(organizationId: bigint): Promise<ObligationStats> {
-    const { byStatus, overdue } = await this.repo.stats(organizationId, todayUtc(), OPEN);
+  async stats(organizationId: bigint, scope: DataScope): Promise<ObligationStats> {
+    const { byStatus, overdue } = await this.repo.stats(organizationId, scope, todayUtc(), OPEN);
     const by_status: ObligationStats['by_status'] = {};
     const by_stage = STAGE_STATUSES.map(() => 0);
     let openCount = 0;

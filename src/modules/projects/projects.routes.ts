@@ -2,6 +2,7 @@ import { broadcastWrites } from '@/common/realtime/data-changed';
 import { Router } from 'express';
 import { asyncHandler } from '@/common/utils/asyncHandler';
 import { authGuard, requireAnyPermission, requirePermission, validate } from '@/common/middleware';
+import { inBranch, scopedById } from '@/modules/branches/branch-scope.middleware';
 import { projectsController } from '@/modules/projects/projects.controller';
 import { addDocumentSchema, createProjectSchema, decisionSchema, exportProjectsQuery, listProjectsQuery, projectDocumentParam, projectIdParam, putLicensesSchema, reasonSchema, scheduleSchema, suspendSchema, updateProjectSchema,} from '@/modules/projects/project.schema';
 
@@ -20,10 +21,19 @@ const read = [authGuard, requirePermission('projects.read')];
 const manage = [authGuard, requirePermission('projects.manage')];
 const decide = [authGuard, requireAnyPermission('obligations.review', 'obligations.approve', 'approvals.read')];
 
+// Branch data scope: a project of another branch is 404 on every `/:id…` route.
+projectsRoutes.use('/:id', ...scopedById('project'));
+
 projectsRoutes.get('/', ...read, validate({ query: listProjectsQuery }), asyncHandler(projectsController.list));
 projectsRoutes.get('/summary', ...read, asyncHandler(projectsController.summary));
 projectsRoutes.get('/export.xlsx', ...read, validate({ query: exportProjectsQuery }), asyncHandler(projectsController.exportXlsx));
-projectsRoutes.post('/', ...manage, validate({ body: createProjectSchema }), asyncHandler(projectsController.create));
+projectsRoutes.post(
+  '/',
+  ...manage,
+  validate({ body: createProjectSchema }),
+  inBranch('company', (req) => req.body.company_id),
+  asyncHandler(projectsController.create),
+);
 projectsRoutes.get('/:id', ...read, validate({ params: projectIdParam }), asyncHandler(projectsController.get));
 projectsRoutes.patch('/:id', ...manage, validate({ params: projectIdParam, body: updateProjectSchema }), asyncHandler(projectsController.update));
 projectsRoutes.delete('/:id', ...manage, validate({ params: projectIdParam }), asyncHandler(projectsController.remove));

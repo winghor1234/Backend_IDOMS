@@ -1,4 +1,5 @@
 import { AUDIT_ENTITY, recordAudit } from '@/common/audit';
+import { ALL_BRANCHES, type DataScope } from '@/common/access/data-scope';
 import { BadRequestError, ConflictError, NotFoundError } from '@/common/errors';
 import { fileRefs } from '@/common/files/file-ref.repository';
 import { actorNames } from '@/common/people/actor-name.repository';
@@ -52,8 +53,11 @@ export class AuditService {
     private readonly messages: Pick<MessageService, 'create'> = messageService,
   ) {}
 
-  async list(organizationId: bigint, q: ListAuditsQuery): Promise<AuditList> {
-    const [[rows, total], groups] = await Promise.all([this.repo.list(organizationId, q, q), this.repo.countByTab(organizationId, q)]);
+  async list(organizationId: bigint, scope: DataScope, q: ListAuditsQuery): Promise<AuditList> {
+    const [[rows, total], groups] = await Promise.all([
+      this.repo.list(organizationId, scope, q, q),
+      this.repo.countByTab(organizationId, scope, q),
+    ]);
     const who = await actorNames.lookup(rows.map((r) => r.lead_id));
     const counts = { all: 0, ...Object.fromEntries(AUDIT_TABS.map((t) => [t, 0])) } as AuditList['counts'];
     for (const g of groups) {
@@ -243,8 +247,8 @@ export class AuditService {
     return this.get(organizationId, id);
   }
 
-  async exportXlsx(organizationId: bigint, f: AuditFilters): Promise<XlsxExport> {
-    const [rows] = await this.repo.list(organizationId, f, { limit: EXPORT_LIMIT, offset: 0 });
+  async exportXlsx(organizationId: bigint, scope: DataScope, f: AuditFilters): Promise<XlsxExport> {
+    const [rows] = await this.repo.list(organizationId, scope, f, { limit: EXPORT_LIMIT, offset: 0 });
     const who = await actorNames.lookup(rows.map((r) => r.lead_id));
     return {
       filename: `audits-${isoDate(new Date())}.xlsx`,
@@ -303,13 +307,14 @@ export class AuditService {
     };
   }
 
-  /** The business is registered, the due date follows the visit, and the team are auditors. */
+  /** The business is registered, the due date follows the visit, and the team are auditors who can see its branch. */
   private async assertInput(organizationId: bigint, input: AuditInput) {
     const project = await this.repo.project(organizationId, input.project_id);
     if (!project) throw new NotFoundError('Business not found');
     if (!REGISTERED.includes(project.status)) throw new ConflictError('Only a registered business can be audited');
     if (input.due_date && input.due_date < input.visit_date) throw new BadRequestError('The result date must be on or after the visit date');
-    const auditors = new Set((await this.staff.withPermission(organizationId, AUDITOR_CODE)).map(String));
+    const seeing = { branchId: project.company.branch_id };
+    const auditors = new Set((await this.staff.withPermission(organizationId, AUDITOR_CODE, seeing)).map(String));
     if (!auditors.has(String(input.lead_id))) throw new BadRequestError('The lead auditor must be an auditor');
     if (input.member_ids.some((m) => !auditors.has(String(m)))) throw new BadRequestError('Every team member must be an auditor');
     return project;
@@ -351,7 +356,7 @@ export class AuditService {
   /** "ສົ່ງ Email ແຈ້ງທຸລະກິດ": a failed send never undoes the audit. */
   private async notify(organizationId: bigint, userId: bigint, id: bigint, code: string, companyId: bigint, name: string, visit: string) {
     try {
-      await this.messages.create(organizationId, userId, {
+      await this.messages.create(organizationId, userId, ALL_BRANCHES, {
         category: 'ASSESSMENT',
         channels: ['EMAIL'],
         template_id: null,

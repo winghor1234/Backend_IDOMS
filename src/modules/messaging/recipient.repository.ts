@@ -1,4 +1,6 @@
 import type { ObligationStatus, Prisma } from '@/generated/prisma/client';
+import type { DataScope } from '@/common/access/data-scope';
+import { companyScope, obligationScope } from '@/common/access/scope-where';
 import { BaseRepository } from '@/infra/prisma';
 
 /** The company and its primary contact ("ຜູ້ຕິດຕໍ່ຫຼັກ") — who a message goes to. */
@@ -37,9 +39,9 @@ const activeCompany = (organizationId: bigint, q?: string): Prisma.CompanyWhereI
 });
 
 export class RecipientRepository extends BaseRepository {
-  companies(organizationId: bigint, f: { ids?: bigint[]; q?: string; take?: number }) {
+  companies(organizationId: bigint, scope: DataScope, f: { ids?: bigint[]; q?: string; take?: number }) {
     return this.db.company.findMany({
-      where: { ...activeCompany(organizationId, f.q), ...(f.ids ? { id: { in: f.ids } } : {}) },
+      where: { ...activeCompany(organizationId, f.q), ...companyScope(scope), ...(f.ids ? { id: { in: f.ids } } : {}) },
       select: companyContactSelect,
       orderBy: { name: 'asc' },
       ...(f.take ? { take: f.take } : {}),
@@ -51,10 +53,17 @@ export class RecipientRepository extends BaseRepository {
   }
 
   /** Open obligations (notice out, money owed) due in [from, to) — or before `to` when `from` is missing. */
-  openObligations(organizationId: bigint, statuses: readonly ObligationStatus[], due: { from?: Date; to?: Date }, companyIds?: bigint[]) {
+  openObligations(
+    organizationId: bigint,
+    scope: DataScope,
+    statuses: readonly ObligationStatus[],
+    due: { from?: Date; to?: Date },
+    companyIds?: bigint[],
+  ) {
     return this.db.obligation.findMany({
       where: {
         organization_id: organizationId,
+        AND: [obligationScope(scope)],
         deleted_at: null,
         status: { in: [...statuses] },
         balance: { gt: 0n },

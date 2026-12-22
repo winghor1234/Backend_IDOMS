@@ -1,4 +1,6 @@
 import { AUDIT_ENTITY } from '@/common/audit';
+import { ALL_BRANCHES, type DataScope } from '@/common/access/data-scope';
+import { complaintScope, projectScope } from '@/common/access/scope-where';
 import type { ComplaintStatus, Prisma } from '@/generated/prisma/client';
 import { BaseRepository } from '@/infra/prisma';
 import { DONE_STATUSES, OPEN_STATUSES, type ComplaintTab } from '@/modules/complaints/complaint.rules';
@@ -7,7 +9,7 @@ import type { ComplaintFilters } from '@/modules/complaints/complaint.schema';
 const OPTIONS_LIMIT = 20;
 
 const projectSelect = {
-  select: { id: true, code: true, name: true, province: true, company: { select: { id: true, name: true, tin: true } } },
+  select: { id: true, code: true, name: true, province: true, company: { select: { id: true, name: true, tin: true, branch_id: true } } },
 } satisfies Prisma.ProjectDefaultArgs;
 
 const rowInclude = { project: projectSelect } satisfies Prisma.ComplaintInclude;
@@ -17,7 +19,12 @@ const detailInclude = {
   files: { orderBy: { id: 'asc' } },
 } satisfies Prisma.ComplaintInclude;
 
-const live = (organizationId: bigint): Prisma.ComplaintWhereInput => ({ organization_id: organizationId, deleted_at: null });
+/** Live complaints of the organization inside the branch data scope. */
+const live = (organizationId: bigint, scope: DataScope): Prisma.ComplaintWhereInput => ({
+  organization_id: organizationId,
+  deleted_at: null,
+  AND: [complaintScope(scope)],
+});
 
 function tabWhere(tab: ComplaintTab, today: Date): Prisma.ComplaintWhereInput {
   const open = { status: { in: OPEN_STATUSES } };
@@ -29,9 +36,9 @@ function tabWhere(tab: ComplaintTab, today: Date): Prisma.ComplaintWhereInput {
 
 /** Complaints, their investigation entries and files. */
 export class ComplaintRepository extends BaseRepository {
-  private where(organizationId: bigint, f: ComplaintFilters, today: Date, withTab = true): Prisma.ComplaintWhereInput {
+  private where(organizationId: bigint, scope: DataScope, f: ComplaintFilters, today: Date, withTab = true): Prisma.ComplaintWhereInput {
     return {
-      ...live(organizationId),
+      ...live(organizationId, scope),
       ...(withTab && f.tab ? tabWhere(f.tab, today) : {}),
       ...(f.category ? { category: f.category } : {}),
       ...(f.priority ? { priority: f.priority } : {}),
@@ -51,21 +58,21 @@ export class ComplaintRepository extends BaseRepository {
     };
   }
 
-  list(organizationId: bigint, f: ComplaintFilters, today: Date, page: { limit: number; offset: number }) {
-    const where = this.where(organizationId, f, today);
+  list(organizationId: bigint, scope: DataScope, f: ComplaintFilters, today: Date, page: { limit: number; offset: number }) {
+    const where = this.where(organizationId, scope, f, today);
     return Promise.all([
       this.db.complaint.findMany({ where, include: rowInclude, orderBy: [{ received_date: 'desc' }, { id: 'desc' }], take: page.limit, skip: page.offset }),
       this.db.complaint.count({ where }),
     ]);
   }
 
-  byIds(organizationId: bigint, ids: bigint[]) {
-    return this.db.complaint.findMany({ where: { ...live(organizationId), id: { in: ids } }, include: rowInclude, orderBy: { received_date: 'desc' } });
+  byIds(organizationId: bigint, scope: DataScope, ids: bigint[]) {
+    return this.db.complaint.findMany({ where: { ...live(organizationId, scope), id: { in: ids } }, include: rowInclude, orderBy: { received_date: 'desc' } });
   }
 
   /** The tab counts — the search and filters apply, the tab does not. */
-  async countTabs(organizationId: bigint, f: ComplaintFilters, today: Date): Promise<Record<ComplaintTab | 'all', number>> {
-    const base = this.where(organizationId, f, today, false);
+  async countTabs(organizationId: bigint, scope: DataScope, f: ComplaintFilters, today: Date): Promise<Record<ComplaintTab | 'all', number>> {
+    const base = this.where(organizationId, scope, f, today, false);
     const count = (extra: Prisma.ComplaintWhereInput) => this.db.complaint.count({ where: { AND: [base, extra] } });
     const [all, open, unassigned, late, done] = await Promise.all([
       count({}),
@@ -78,19 +85,20 @@ export class ComplaintRepository extends BaseRepository {
   }
 
   find(organizationId: bigint, id: bigint) {
-    return this.db.complaint.findFirst({ where: { ...live(organizationId), id }, include: detailInclude });
+    // The `/:id` routes check the branch scope before this runs.
+    return this.db.complaint.findFirst({ where: { ...live(organizationId, ALL_BRANCHES), id }, include: detailInclude });
   }
 
   /** Every live complaint (with its business) — the overview's figures. */
-  all(organizationId: bigint) {
-    return this.db.complaint.findMany({ where: live(organizationId), include: rowInclude, orderBy: { received_date: 'desc' } });
+  all(organizationId: bigint, scope: DataScope) {
+    return this.db.complaint.findMany({ where: live(organizationId, scope), include: rowInclude, orderBy: { received_date: 'desc' } });
   }
 
   /** Received in a period, or decided in it — the report. */
-  forReport(organizationId: bigint, from: Date, to: Date, category?: Prisma.ComplaintWhereInput['category']) {
+  forReport(organizationId: bigint, scope: DataScope, from: Date, to: Date, category?: Prisma.ComplaintWhereInput['category']) {
     return this.db.complaint.findMany({
       where: {
-        ...live(organizationId),
+        ...live(organizationId, scope),
         ...(category ? { category } : {}),
         OR: [{ received_date: { gte: from, lte: to } }, { decided_at: { gte: from } }],
       },
@@ -99,11 +107,11 @@ export class ComplaintRepository extends BaseRepository {
   }
 
   /** Other complaints from the same phone / email — "ຄຳຮ້ອງກ່ອນໜ້າ". */
-  sameComplainant(organizationId: bigint, id: bigint, phone: string | null, email: string | null) {
+  sameComplainant(organizationId: bigint, scope: DataScope, id: bigint, phone: string | null, email: string | null) {
     const who = [...(phone ? [{ complainant_phone: phone }] : []), ...(email ? [{ complainant_email: email }] : [])];
     if (!who.length) return Promise.resolve([]);
     return this.db.complaint.findMany({
-      where: { ...live(organizationId), id: { not: id }, OR: who },
+      where: { ...live(organizationId, scope), id: { not: id }, OR: who },
       select: { id: true, code: true, received_date: true, status: true },
       orderBy: { received_date: 'desc' },
       take: 5,
@@ -113,7 +121,8 @@ export class ComplaintRepository extends BaseRepository {
   /** Open complaints about a business — the audit detail's "ຄຳຮ້ອງທຸກທີ່ກ່ຽວຂ້ອງ". */
   openOfProject(organizationId: bigint, projectId: bigint) {
     return this.db.complaint.findMany({
-      where: { ...live(organizationId), project_id: projectId, status: { in: OPEN_STATUSES } },
+      // Asked from a business / audit page whose route already checked the branch scope.
+      where: { ...live(organizationId, ALL_BRANCHES), project_id: projectId, status: { in: OPEN_STATUSES } },
       select: { id: true, code: true, title: true, status: true },
       orderBy: { received_date: 'desc' },
       take: 5,
@@ -124,10 +133,11 @@ export class ComplaintRepository extends BaseRepository {
     return this.db.project.findFirst({ where: { id, organization_id: organizationId, deleted_at: null }, select: { id: true, name: true, company_id: true } });
   }
 
-  projectOptions(organizationId: bigint, q?: string) {
+  projectOptions(organizationId: bigint, scope: DataScope, q?: string) {
     return this.db.project.findMany({
       where: {
         organization_id: organizationId,
+        ...projectScope(scope),
         deleted_at: null,
         ...(q
           ? {
@@ -147,10 +157,10 @@ export class ComplaintRepository extends BaseRepository {
   }
 
   /** Open complaints per officer — the assign dialog and the workload card. */
-  openPerOfficer(organizationId: bigint) {
+  openPerOfficer(organizationId: bigint, scope: DataScope) {
     return this.db.complaint.groupBy({
       by: ['officer_id'],
-      where: { ...live(organizationId), status: { in: OPEN_STATUSES }, officer_id: { not: null } },
+      where: { ...live(organizationId, scope), status: { in: OPEN_STATUSES }, officer_id: { not: null } },
       _count: { _all: true },
     });
   }

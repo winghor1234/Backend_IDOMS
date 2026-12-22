@@ -19,6 +19,11 @@ const text = (max: number) => z.preprocess(blankToNull, z.string().trim().max(ma
 const coordinate = (limit: number) => z.number().min(-limit).max(limit).nullable().optional();
 
 export const branchIdParam = z.object({ id: zId() });
+
+export const branchOptionsQuery = z.object({
+  mine: z.enum(['true', 'false']).transform((v) => v === 'true').optional(),
+});
+export type BranchOptionsQuery = z.infer<typeof branchOptionsQuery>;
 export const branchManagerParam = z.object({ id: zId(), userId: zId() });
 
 /** GET /branches — every branch (an office list is short), one status tab at a time. */

@@ -1,4 +1,5 @@
 import type { CompanyContact, Prisma } from '@/generated/prisma/client';
+import { inScope } from '@/common/access/data-scope';
 import { AuditAction } from '@/generated/prisma/client';
 import { AUDIT_ENTITY, recordAudit } from '@/common/audit';
 import { DuplicateTinError, NotFoundError } from '@/common/errors';
@@ -40,6 +41,8 @@ function contactView(c: CompanyContact): CompanyContactView {
   };
 }
 
+type TinClash = NonNullable<Awaited<ReturnType<CompanyRepository['findByTin']>>>;
+
 function toView(c: CompanyRow): CompanyView {
   const primary = c.contacts.find((x) => x.is_primary) ?? null;
   return {
@@ -65,6 +68,11 @@ function projectsOf(c: CompanyDetailRow): CompanyProjectSummary[] {
   return c.projects.map((p) => ({ id: p.id, code: p.code, name: p.name, sector: p.sector, status: p.status, province: p.province }));
 }
 
+/** A match in another branch: only who and where — no contacts, no projects, no link (data scope). */
+function otherBranchHit(hit: Omit<DuplicateHit, 'projects' | 'other_branch'>): DuplicateHit {
+  return { ...hit, address: null, phone: null, email: null, note: null, primary_contact: null, projects: [], other_branch: true };
+}
+
 function toDetail(c: CompanyDetailRow): CompanyDetailView {
   return { ...toView(c), contacts: c.contacts.map(contactView), projects: projectsOf(c) };
 }
@@ -77,8 +85,9 @@ export class CompanyService {
     private readonly branches: BranchService = branchService,
   ) {}
 
-  async list(organizationId: bigint, query: ListCompaniesQuery): Promise<Paginated<CompanyView>> {
-    const [rows, total] = await this.repo.list(organizationId, query);
+  async list(organizationId: bigint, userId: bigint, query: ListCompaniesQuery): Promise<Paginated<CompanyView>> {
+    const scope = await this.branches.scopeOf(organizationId, userId);
+    const [rows, total] = await this.repo.list(organizationId, { ...query, scope });
     return paginate(rows.map(toView), total, query);
   }
 
@@ -89,16 +98,22 @@ export class CompanyService {
   }
 
   /** BU-1 / BU-2 / §9.7 — same TIN blocks a new company; a similar name is a warning. */
-  async findDuplicates(organizationId: bigint, query: DuplicatesQuery): Promise<DuplicateHit[]> {
+  async findDuplicates(organizationId: bigint, userId: bigint, query: DuplicatesQuery): Promise<DuplicateHit[]> {
     const ids = await this.repo.findDuplicateIds(organizationId, query.name, query.tin);
     if (!ids.length) return [];
-    const rows = await this.repo.findManyDetailed(organizationId, ids);
+    const [rows, scope] = await Promise.all([
+      this.repo.findManyDetailed(organizationId, ids),
+      this.branches.scopeOf(organizationId, userId),
+    ]);
     const byId = new Map(rows.map((r) => [r.id.toString(), r]));
     const tin = query.tin?.trim();
     return ids
       .map((id) => byId.get(id.toString()))
       .filter((r): r is CompanyDetailRow => Boolean(r))
-      .map((r) => ({ ...toView(r), match: tin && r.tin === tin ? 'TIN' : 'NAME', projects: projectsOf(r) }));
+      .map((r) => {
+        const hit = { ...toView(r), match: tin && r.tin === tin ? ('TIN' as const) : ('NAME' as const) };
+        return inScope(scope, r.branch_id) ? { ...hit, projects: projectsOf(r), other_branch: false } : otherBranchHit(hit);
+      });
   }
 
   /**
@@ -109,15 +124,14 @@ export class CompanyService {
   async createIn(tx: Prisma.TransactionClient, organizationId: bigint, userId: bigint, input: CompanyFieldsInput) {
     const repo = this.repo.withDb(tx);
     const clash = await repo.findByTin(organizationId, input.tin);
-    if (clash) {
-      throw new DuplicateTinError(undefined, { company_id: clash.id.toString(), deleted: clash.deleted_at !== null });
-    }
+    if (clash) throw await this.tinTaken(organizationId, userId, clash);
     const place = await this.geo.placePatch(organizationId, input);
-    await this.branches.assertAssignable(organizationId, input.branch_id);
+    const branch_id = await this.branches.companyBranch(organizationId, userId, input.branch_id);
     const company = await repo.create({
       organization_id: organizationId,
       ...withoutPlace(input),
       ...place,
+      branch_id,
       created_by: userId,
       updated_by: userId,
     });
@@ -129,6 +143,13 @@ export class CompanyService {
       after: { tin: company.tin, name: company.name },
     });
     return company;
+  }
+
+  /** 409 `duplicate_tin`: the existing business to link to — or, in another branch, only that branch's name. */
+  private async tinTaken(organizationId: bigint, userId: bigint, clash: TinClash): Promise<DuplicateTinError> {
+    const scope = await this.branches.scopeOf(organizationId, userId);
+    if (!inScope(scope, clash.branch_id)) return new DuplicateTinError(undefined, { other_branch: clash.branch?.name ?? null });
+    return new DuplicateTinError(undefined, { company_id: clash.id.toString(), deleted: clash.deleted_at !== null });
   }
 
   /** Existence check for linking a project to a company (BU-13: link, don't duplicate). */
@@ -143,11 +164,11 @@ export class CompanyService {
     if (!existing) throw new NotFoundError('Company not found');
     if (input.tin && input.tin !== existing.tin) {
       const clash = await this.repo.findByTin(organizationId, input.tin);
-      if (clash && clash.id !== id) throw new DuplicateTinError(undefined, { company_id: clash.id.toString(), deleted: clash.deleted_at !== null });
+      if (clash && clash.id !== id) throw await this.tinTaken(organizationId, userId, clash);
     }
     const place = await this.geo.placePatch(organizationId, input, placeOf(existing));
-    await this.branches.assertAssignable(organizationId, input.branch_id, existing.branch_id);
-    await this.repo.update(id, { ...withoutPlace(input), ...place, updated_by: userId });
+    const branch_id = await this.branches.companyBranch(organizationId, userId, input.branch_id, existing.branch_id);
+    await this.repo.update(id, { ...withoutPlace(input), ...place, branch_id, updated_by: userId });
     recordAudit({
       action: AuditAction.UPDATE,
       entityType: AUDIT_ENTITY.COMPANY,

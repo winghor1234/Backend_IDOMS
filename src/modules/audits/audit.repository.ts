@@ -1,4 +1,6 @@
 import type { AuditVerdict, Prisma } from '@/generated/prisma/client';
+import type { DataScope } from '@/common/access/data-scope';
+import { auditScope, projectScope } from '@/common/access/scope-where';
 import { AUDIT_ENTITY } from '@/common/audit';
 import { BaseRepository } from '@/infra/prisma';
 import type { AuditTab } from '@/modules/audits/audit.rules';
@@ -33,9 +35,10 @@ const tabWhere = (tab: AuditTab): Prisma.AuditWhereInput =>
 
 /** Audits, their items, evidence and findings. */
 export class AuditRepository extends BaseRepository {
-  private where(organizationId: bigint, f: AuditFilters, withTab = true): Prisma.AuditWhereInput {
+  private where(organizationId: bigint, scope: DataScope, f: AuditFilters, withTab = true): Prisma.AuditWhereInput {
     return {
       organization_id: organizationId,
+      AND: [auditScope(scope)],
       ...(withTab && f.tab ? tabWhere(f.tab) : {}),
       ...(f.lead_id ? { lead_id: f.lead_id } : {}),
       ...(f.project_id ? { project_id: f.project_id } : {}),
@@ -52,8 +55,8 @@ export class AuditRepository extends BaseRepository {
     };
   }
 
-  list(organizationId: bigint, f: AuditFilters, page: { limit: number; offset: number }) {
-    const where = this.where(organizationId, f);
+  list(organizationId: bigint, scope: DataScope, f: AuditFilters, page: { limit: number; offset: number }) {
+    const where = this.where(organizationId, scope, f);
     return Promise.all([
       this.db.audit.findMany({ where, include: rowInclude, orderBy: [{ visit_date: 'desc' }, { id: 'desc' }], take: page.limit, skip: page.offset }),
       this.db.audit.count({ where }),
@@ -61,8 +64,8 @@ export class AuditRepository extends BaseRepository {
   }
 
   /** Rows per status + verdict for the tab counts — the search applies, the tab does not. */
-  countByTab(organizationId: bigint, f: AuditFilters) {
-    return this.db.audit.groupBy({ by: ['status', 'verdict'], where: this.where(organizationId, f, false), _count: { _all: true } });
+  countByTab(organizationId: bigint, scope: DataScope, f: AuditFilters) {
+    return this.db.audit.groupBy({ by: ['status', 'verdict'], where: this.where(organizationId, scope, f, false), _count: { _all: true } });
   }
 
   find(organizationId: bigint, id: bigint) {
@@ -79,28 +82,29 @@ export class AuditRepository extends BaseRepository {
   }
 
   /** Every audit of a year with its marks — the overview. */
-  ofYear(organizationId: bigint, year: number) {
+  ofYear(organizationId: bigint, scope: DataScope, year: number) {
     return this.db.audit.findMany({
-      where: { organization_id: organizationId, year },
+      where: { organization_id: organizationId, year, ...auditScope(scope) },
       include: { project: projectSelect, items: { select: { category: true, weight: true, result: true } } },
       orderBy: { visit_date: 'asc' },
     });
   }
 
-  openFindings(organizationId: bigint) {
+  openFindings(organizationId: bigint, scope: DataScope) {
     return this.db.auditFinding.findMany({
-      where: { organization_id: organizationId, status: 'OPEN' },
+      where: { organization_id: organizationId, status: 'OPEN', audit: auditScope(scope) },
       include: { audit: { select: { id: true, code: true, project: { select: { company: { select: { name: true } } } } } } },
       orderBy: { due_date: 'asc' },
     });
   }
 
   /** Audits of the given years (open ones too: the latest decides the chip) — the history page. */
-  ofYears(organizationId: bigint, years: number[], q?: string) {
+  ofYears(organizationId: bigint, scope: DataScope, years: number[], q?: string) {
     return this.db.audit.findMany({
       where: {
         organization_id: organizationId,
         year: { in: years },
+        AND: [auditScope(scope)],
         ...(q ? { project: { OR: [{ name: { contains: q, mode: 'insensitive' } }, { company: { name: { contains: q, mode: 'insensitive' } } }] } } : {}),
       },
       select: { id: true, year: true, status: true, score: true, verdict: true, submitted_at: true, visit_date: true, project: projectSelect },
@@ -130,6 +134,7 @@ export class AuditRepository extends BaseRepository {
           select: {
             id: true,
             name: true,
+            branch_id: true,
             contacts: { where: { deleted_at: null, is_primary: true }, select: { full_name: true }, take: 1 },
           },
         },
@@ -137,10 +142,11 @@ export class AuditRepository extends BaseRepository {
     });
   }
 
-  projectOptions(organizationId: bigint, q?: string) {
+  projectOptions(organizationId: bigint, scope: DataScope, q?: string) {
     return this.db.project.findMany({
       where: {
         organization_id: organizationId,
+        ...projectScope(scope),
         deleted_at: null,
         status: { in: ['ACTIVE', 'SUSPENDED'] },
         ...(q ? { OR: [{ name: { contains: q, mode: 'insensitive' } }, { code: { contains: q, mode: 'insensitive' } }, { company: { name: { contains: q, mode: 'insensitive' } } }] } : {}),

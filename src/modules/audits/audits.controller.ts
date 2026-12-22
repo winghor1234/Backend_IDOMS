@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { dataScopeOf } from '@/modules/branches/branch-scope.middleware';
 import { orgOf, queryOf, userOf } from '@/common/http/auth-context';
 import { idOf } from '@/common/http/params';
 import { sendXlsx } from '@/common/utils/xlsx';
@@ -12,27 +13,27 @@ const id = (req: Request) => idOf(req, 'id');
 export const auditsController = {
   /** GET /audits */
   async list(req: Request, res: Response): Promise<void> {
-    res.json(await auditService.list(orgOf(req), queryOf<ListAuditsQuery>(req)));
+    res.json(await auditService.list(orgOf(req), await dataScopeOf(req), queryOf<ListAuditsQuery>(req)));
   },
   /** GET /audits/export.xlsx */
   async exportXlsx(req: Request, res: Response): Promise<void> {
-    await sendXlsx(res, await auditService.exportXlsx(orgOf(req), queryOf<AuditFilters>(req)));
+    await sendXlsx(res, await auditService.exportXlsx(orgOf(req), await dataScopeOf(req), queryOf<AuditFilters>(req)));
   },
   /** GET /audits/summary */
   async summary(req: Request, res: Response): Promise<void> {
-    res.json(await auditReportService.summary(orgOf(req), queryOf<YearQuery>(req).year));
+    res.json(await auditReportService.summary(orgOf(req), await dataScopeOf(req), queryOf<YearQuery>(req).year));
   },
   /** GET /audits/history */
   async history(req: Request, res: Response): Promise<void> {
-    res.json(await auditReportService.history(orgOf(req), queryOf<HistoryQuery>(req)));
+    res.json(await auditReportService.history(orgOf(req), await dataScopeOf(req), queryOf<HistoryQuery>(req)));
   },
   /** GET /audits/history.xlsx */
   async historyXlsx(req: Request, res: Response): Promise<void> {
-    await sendXlsx(res, await auditReportService.historyXlsx(orgOf(req), queryOf<HistoryQuery>(req)));
+    await sendXlsx(res, await auditReportService.historyXlsx(orgOf(req), await dataScopeOf(req), queryOf<HistoryQuery>(req)));
   },
   /** GET /audits/options */
   async options(req: Request, res: Response): Promise<void> {
-    res.json(await auditReportService.options(orgOf(req), queryOf<{ q?: string }>(req).q));
+    res.json(await auditReportService.options(orgOf(req), await dataScopeOf(req), queryOf<{ q?: string }>(req).q));
   },
   /** GET /audits/:id */
   async get(req: Request, res: Response): Promise<void> {

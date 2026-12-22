@@ -1,4 +1,6 @@
 import type { CertificateStatus, Prisma } from '@/generated/prisma/client';
+import type { DataScope } from '@/common/access/data-scope';
+import { certificateScope, obligationScope } from '@/common/access/scope-where';
 import { BaseRepository } from '@/infra/prisma';
 import { orderByOf, type SortOrder } from '@/common/utils/sorting';
 import type { CERTIFICATE_SORT_FIELDS } from './certificate.schema';
@@ -42,16 +44,22 @@ const has = (q: string) => ({ contains: q, mode: 'insensitive' as const });
 const companyMatch = (q: string): Prisma.CompanyWhereInput => ({ OR: [{ name: has(q) }, { tin: has(q) }] });
 
 /** CLOSED obligations with no valid certificate ("ພ້ອມອອກໃບຢັ້ງຢືນ"); a revoked one frees the obligation. */
-const readyWhere = (organizationId: bigint, q?: string): Prisma.ObligationWhereInput => ({
+const readyWhere = (organizationId: bigint, scope: DataScope, q?: string): Prisma.ObligationWhereInput => ({
   organization_id: organizationId,
+  ...obligationScope(scope),
   deleted_at: null,
   status: 'CLOSED',
   certificates: { none: { status: 'ISSUED' } },
   ...(q ? { OR: [{ code: has(q) }, { project: { company: companyMatch(q) } }] } : {}),
 });
 
-const listWhere = (organizationId: bigint, f: { status?: CertificateStatus; q?: string }): Prisma.CertificateWhereInput => ({
+const listWhere = (
+  organizationId: bigint,
+  scope: DataScope,
+  f: { status?: CertificateStatus; q?: string },
+): Prisma.CertificateWhereInput => ({
   organization_id: organizationId,
+  ...certificateScope(scope),
   ...(f.status ? { status: f.status } : {}),
   ...(f.q
     ? {
@@ -68,9 +76,10 @@ const listWhere = (organizationId: bigint, f: { status?: CertificateStatus; q?: 
 export class CertificateRepository extends BaseRepository {
   list(
     organizationId: bigint,
+    scope: DataScope,
     f: { status?: CertificateStatus; q?: string; sort: CertificateSortField; order: SortOrder } & Page,
   ) {
-    const where = listWhere(organizationId, f);
+    const where = listWhere(organizationId, scope, f);
     return Promise.all([
       this.db.certificate.findMany({
         where,
@@ -102,8 +111,8 @@ export class CertificateRepository extends BaseRepository {
     });
   }
 
-  ready(organizationId: bigint, q: string | undefined, page: Page) {
-    const where = readyWhere(organizationId, q);
+  ready(organizationId: bigint, scope: DataScope, q: string | undefined, page: Page) {
+    const where = readyWhere(organizationId, scope, q);
     return Promise.all([
       this.db.obligation.findMany({
         where,
@@ -116,10 +125,14 @@ export class CertificateRepository extends BaseRepository {
     ]);
   }
 
-  async summary(organizationId: bigint) {
+  async summary(organizationId: bigint, scope: DataScope) {
     const [ready, byStatus] = await Promise.all([
-      this.db.obligation.count({ where: readyWhere(organizationId) }),
-      this.db.certificate.groupBy({ by: ['status'], where: { organization_id: organizationId }, _count: { _all: true } }),
+      this.db.obligation.count({ where: readyWhere(organizationId, scope) }),
+      this.db.certificate.groupBy({
+        by: ['status'],
+        where: { organization_id: organizationId, ...certificateScope(scope) },
+        _count: { _all: true },
+      }),
     ]);
     const of = (s: CertificateStatus) => byStatus.find((r) => r.status === s)?._count._all ?? 0;
     return { ready, issued: of('ISSUED'), revoked: of('REVOKED') };

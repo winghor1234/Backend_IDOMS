@@ -1,4 +1,13 @@
 import type { ComplaintStatus, ObligationStatus, ProjectStatus } from '@/generated/prisma/client';
+import type { DataScope } from '@/common/access/data-scope';
+import {
+  auditScope,
+  complaintScope,
+  messageScope,
+  obligationScope,
+  paymentScope,
+  projectScope,
+} from '@/common/access/scope-where';
 import { BaseRepository } from '@/infra/prisma';
 import { addDays } from '@/modules/dashboard/dashboard.rules';
 import { OPEN } from '@/modules/obligations/obligation.rules';
@@ -13,6 +22,12 @@ const TASK_LIMIT = 50;
 const NAMES = 2;
 
 const live = (organizationId: bigint) => ({ organization_id: organizationId, deleted_at: null });
+// Every figure and task follows the viewer's branch data scope (`common/access/data-scope.ts`).
+const liveObligations = (organizationId: bigint, s: DataScope) => ({ ...live(organizationId), AND: [obligationScope(s)] });
+const liveProjects = (organizationId: bigint, s: DataScope) => ({ ...live(organizationId), ...projectScope(s) });
+const livePayments = (organizationId: bigint, s: DataScope) => ({ ...live(organizationId), ...paymentScope(s) });
+const liveComplaints = (organizationId: bigint, s: DataScope) => ({ ...live(organizationId), AND: [complaintScope(s)] });
+const audits = (organizationId: bigint, s: DataScope) => ({ organization_id: organizationId, AND: [auditScope(s)] });
 const company = { select: { company: { select: { name: true } } } } as const;
 
 /**
@@ -28,16 +43,16 @@ export class DashboardRepository extends BaseRepository {
     return m?.branch?.name ?? null;
   }
 
-  businesses(organizationId: bigint) {
-    return this.db.project.count({ where: live(organizationId) });
+  businesses(organizationId: bigint, s: DataScope) {
+    return this.db.project.count({ where: liveProjects(organizationId, s) });
   }
 
-  obligations(organizationId: bigint, today: Date, soonDays: number) {
-    const open = { ...live(organizationId), status: { in: [...OPEN] } };
+  obligations(organizationId: bigint, s: DataScope, today: Date, soonDays: number) {
+    const open = { ...liveObligations(organizationId, s), status: { in: [...OPEN] } };
     return Promise.all([
       this.db.obligation.groupBy({
         by: ['status'],
-        where: live(organizationId),
+        where: liveObligations(organizationId, s),
         _count: { _all: true },
         _sum: { amount: true, balance: true },
       }),
@@ -54,7 +69,7 @@ export class DashboardRepository extends BaseRepository {
         _min: { due_date: true },
       }),
       this.db.obligation.findFirst({
-        where: { ...live(organizationId), status: 'RETURNED' },
+        where: { ...liveObligations(organizationId, s), status: 'RETURNED' },
         orderBy: { updated_at: 'asc' },
         select: { code: true },
       }),
@@ -67,10 +82,10 @@ export class DashboardRepository extends BaseRepository {
     ]);
   }
 
-  audits(organizationId: bigint, today: Date) {
-    const findings = { organization_id: organizationId, status: 'OPEN' as const };
+  audits(organizationId: bigint, s: DataScope, today: Date) {
+    const findings = { organization_id: organizationId, status: 'OPEN' as const, audit: auditScope(s) };
     // Audits are never soft-deleted.
-    const openAudits = { organization_id: organizationId, status: 'OPEN' as const };
+    const openAudits = { ...audits(organizationId, s), status: 'OPEN' as const };
     return Promise.all([
       this.db.auditFinding.count({ where: findings }),
       this.db.auditFinding.count({ where: { ...findings, due_date: { lt: today } } }),
@@ -82,23 +97,23 @@ export class DashboardRepository extends BaseRepository {
         select: { project: { select: { name: true } } },
       }),
       this.db.project.findMany({
-        where: { ...live(organizationId), status: { in: REGISTERED } },
+        where: { ...liveProjects(organizationId, s), status: { in: REGISTERED } },
         select: { id: true, name: true },
       }),
     ]);
   }
 
-  linkedComplaints(organizationId: bigint) {
-    const where = { ...live(organizationId), status: { in: OPEN_COMPLAINTS }, project_id: { not: null } };
+  linkedComplaints(organizationId: bigint, s: DataScope) {
+    const where = { ...liveComplaints(organizationId, s), status: { in: OPEN_COMPLAINTS }, project_id: { not: null } };
     return Promise.all([
       this.db.complaint.count({ where }),
       this.db.complaint.findFirst({ where, orderBy: { due_date: 'asc' }, select: { id: true, code: true } }),
     ]);
   }
 
-  failedMessages(organizationId: bigint) {
+  failedMessages(organizationId: bigint, s: DataScope) {
     return this.db.outboundMessage.aggregate({
-      where: { organization_id: organizationId, status: 'FAILED' },
+      where: { organization_id: organizationId, ...messageScope(s), status: 'FAILED' },
       _count: { _all: true },
       _min: { updated_at: true },
     });
@@ -106,27 +121,27 @@ export class DashboardRepository extends BaseRepository {
 
   // ── "ວຽກຂອງຂ້ອຍ" sources ──────────────────────────────────────────────────
 
-  overdueObligations(organizationId: bigint, today: Date) {
+  overdueObligations(organizationId: bigint, s: DataScope, today: Date) {
     return this.db.obligation.findMany({
-      where: { ...live(organizationId), status: { in: CHASED }, due_date: { lt: today } },
+      where: { ...liveObligations(organizationId, s), status: { in: CHASED }, due_date: { lt: today } },
       orderBy: { due_date: 'asc' },
       take: TASK_LIMIT,
       select: { id: true, code: true, status: true, due_date: true, balance: true, project: company },
     });
   }
 
-  returnedObligations(organizationId: bigint) {
+  returnedObligations(organizationId: bigint, s: DataScope) {
     return this.db.obligation.findMany({
-      where: { ...live(organizationId), status: 'RETURNED' },
+      where: { ...liveObligations(organizationId, s), status: 'RETURNED' },
       orderBy: { updated_at: 'asc' },
       take: TASK_LIMIT,
       select: { id: true, code: true, amount: true, updated_at: true, project: company },
     });
   }
 
-  returnedProjects(organizationId: bigint) {
+  returnedProjects(organizationId: bigint, s: DataScope) {
     return this.db.project.findMany({
-      where: { ...live(organizationId), status: 'RETURNED' },
+      where: { ...liveProjects(organizationId, s), status: 'RETURNED' },
       orderBy: { updated_at: 'asc' },
       take: TASK_LIMIT,
       select: { id: true, code: true, name: true, updated_at: true },
@@ -134,18 +149,18 @@ export class DashboardRepository extends BaseRepository {
   }
 
   /** Payments to check — never the ones this user recorded (segregation of duties). */
-  paymentsToVerify(organizationId: bigint, userId: bigint) {
+  paymentsToVerify(organizationId: bigint, s: DataScope, userId: bigint) {
     return this.db.payment.findMany({
-      where: { ...live(organizationId), status: 'PENDING_VERIFY', OR: [{ created_by: null }, { created_by: { not: userId } }] },
+      where: { ...livePayments(organizationId, s), status: 'PENDING_VERIFY', OR: [{ created_by: null }, { created_by: { not: userId } }] },
       orderBy: { created_at: 'asc' },
       take: TASK_LIMIT,
       select: { id: true, code: true, amount: true, created_at: true, company: { select: { name: true } } },
     });
   }
 
-  paymentsNeedingEvidence(organizationId: bigint) {
+  paymentsNeedingEvidence(organizationId: bigint, s: DataScope) {
     return this.db.payment.findMany({
-      where: { ...live(organizationId), status: 'NEED_EVIDENCE' },
+      where: { ...livePayments(organizationId, s), status: 'NEED_EVIDENCE' },
       orderBy: { updated_at: 'asc' },
       take: TASK_LIMIT,
       select: { id: true, code: true, amount: true, updated_at: true, company: { select: { name: true } } },
@@ -161,9 +176,9 @@ export class DashboardRepository extends BaseRepository {
     });
   }
 
-  actionableComplaints(organizationId: bigint) {
+  actionableComplaints(organizationId: bigint, s: DataScope) {
     return this.db.complaint.findMany({
-      where: { ...live(organizationId), status: { in: ACTIONABLE } },
+      where: { ...liveComplaints(organizationId, s), status: { in: ACTIONABLE } },
       orderBy: { due_date: 'asc' },
       take: TASK_LIMIT * 2,
       select: {

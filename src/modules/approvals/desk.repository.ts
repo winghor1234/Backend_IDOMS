@@ -8,6 +8,8 @@ export interface HistoryFilter {
   to?: Date;
   /** Only requests on these obligations (the search); undefined = all. */
   obligationIds?: bigint[];
+  /** The branch data scope's filter. */
+  scope: Prisma.ApprovalRequestWhereInput;
   limit: number;
   offset: number;
 }
@@ -52,6 +54,7 @@ export class DeskRepository extends BaseRepository {
         organization_id: organizationId,
         ...(f.type ? { type: f.type } : {}),
         ...(f.obligationIds ? { entity_type: 'obligation', entity_id: { in: f.obligationIds } } : {}),
+        AND: [f.scope],
       },
     };
     return Promise.all([

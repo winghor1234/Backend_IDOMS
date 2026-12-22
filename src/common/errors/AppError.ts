@@ -225,12 +225,13 @@ export class DuplicateBarcodeError extends AppError {
 
 /**
  * 409 — a company with this TIN is already registered (BU-2 / §9.7). `details.company_id`
- * (allowlisted in `DETAIL_BEARING`) lets the registration screen offer "link to it" instead.
+ * (allowlisted in `DETAIL_BEARING`) lets the registration screen offer "link to it" instead; a business of
+ * another branch carries only `other_branch` (that branch's name) — branch data scope.
  */
 export class DuplicateTinError extends AppError {
   readonly statusCode = 409;
   readonly code = 'duplicate_tin';
-  constructor(message = 'A company with this TIN is already registered', details?: { company_id: string; deleted: boolean }) {
+  constructor(message = 'A company with this TIN is already registered', details?: { company_id: string; deleted: boolean } | { other_branch: string | null }) {
     super(message, { details });
   }
 }

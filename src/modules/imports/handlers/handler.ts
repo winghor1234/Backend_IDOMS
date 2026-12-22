@@ -1,4 +1,5 @@
 import type { ImportRowAction } from '@/generated/prisma/client';
+import { type DataScope, inScope } from '@/common/access/data-scope';
 import { inFileRepeats, type MatchCard, type RowData, type RowError } from '@/modules/imports/import.rules';
 
 /** One row as checked: its problems, the existing record it repeats and the values the commit writes. */
@@ -37,8 +38,18 @@ export const dataOf = <K extends string>(d: RowData) => d as Data<K>;
  * `commit` writes ONE row through the owning module's service (its own transaction and rules).
  */
 export interface ImportHandler<T> {
-  check(organizationId: bigint, rows: readonly { row_no: number; data: RowData }[]): Promise<Checked<T>[]>;
+  /** `scope` = the branch data scope of the person who started the import. */
+  check(organizationId: bigint, rows: readonly { row_no: number; data: RowData }[], scope: DataScope): Promise<Checked<T>[]>;
   commit(ctx: CommitContext, row: CommitRow<T>): Promise<CommitResult>;
+}
+
+/** "ໜ່ວຍທຸລະກິດນີ້ຢູ່ສາຂາອື່ນ" (the hint names the branch) — null when the business is in scope. */
+export function otherBranch(
+  scope: DataScope,
+  field: string,
+  company: { branch_id: bigint | null; branch: { name: string } | null },
+): RowError | null {
+  return inScope(scope, company.branch_id) ? null : { field, code: 'OTHER_BRANCH', hint: company.branch?.name ?? '' };
 }
 
 export const bad = <T>(errors: RowError[]): Checked<T> => ({ errors, duplicate_of: null, match: null, value: null });

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { inBranch, scopedById } from '@/modules/branches/branch-scope.middleware';
 import { authGuard, requirePermission, validate } from '@/common/middleware';
 import { broadcastWrites } from '@/common/realtime/data-changed';
 import { asyncHandler } from '@/common/utils/asyncHandler';
@@ -28,6 +29,8 @@ import { auditsController as c } from '@/modules/audits/audits.controller';
  */
 export const auditsRoutes = Router();
 auditsRoutes.use(broadcastWrites('audits'));
+// Branch data scope: an audit of another branch is 404 on every `/:id…` route (`/criteria/:id` passes).
+auditsRoutes.use('/:id', ...scopedById('audit'));
 
 const read = [authGuard, requirePermission('audits.read')];
 const manage = [authGuard, requirePermission('audits.manage')];
@@ -47,7 +50,13 @@ auditsRoutes.put('/criteria/:id', ...criteria, validate({ params: criterionParam
 auditsRoutes.post('/criteria/:id/active', ...criteria, validate({ params: criterionParam, body: activeSchema }), asyncHandler(c.setCriterionActive));
 auditsRoutes.put('/settings', ...criteria, validate({ body: settingsSchema }), asyncHandler(c.saveSettings));
 
-auditsRoutes.post('/', ...manage, validate({ body: auditSchema }), asyncHandler(c.create));
+auditsRoutes.post(
+  '/',
+  ...manage,
+  validate({ body: auditSchema }),
+  inBranch('project', (req) => req.body.project_id),
+  asyncHandler(c.create),
+);
 auditsRoutes.get('/:id', ...read, one, asyncHandler(c.get));
 auditsRoutes.put('/:id', ...manage, validate({ params: auditIdParam, body: auditSchema }), asyncHandler(c.update));
 auditsRoutes.put('/:id/marks', ...manage, validate({ params: auditIdParam, body: marksSchema }), asyncHandler(c.saveMarks));

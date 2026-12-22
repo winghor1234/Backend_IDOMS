@@ -1,4 +1,5 @@
 import { AuditAction, type Frequency, type Sector } from '@/generated/prisma/client';
+import type { DataScope } from '@/common/access/data-scope';
 import { AUDIT_ENTITY, recordAudit } from '@/common/audit';
 import { ConflictError, NotFoundError } from '@/common/errors';
 import { formatDocumentNo, nextDocumentNo } from '@/common/sequence/document-number';
@@ -80,9 +81,11 @@ function revisedDue(o: CoveredRow): string | null {
 export class PeriodService {
   constructor(private readonly repo: PeriodRepository = periodRepository) {}
 
-  async list(organizationId: bigint, q: ListPeriodsQuery): Promise<PeriodList> {
+  /** Plans are org-wide; their figures count only the reader's branch (`scope`). */
+  async list(organizationId: bigint, scope: DataScope, q: ListPeriodsQuery): Promise<PeriodList> {
     const rows = await this.summarize(
       organizationId,
+      scope,
       await this.repo.listPeriods(organizationId, q),
     );
     const counts = Object.fromEntries([
@@ -95,10 +98,10 @@ export class PeriodService {
     };
   }
 
-  async get(organizationId: bigint, id: bigint): Promise<PeriodDetail> {
+  async get(organizationId: bigint, scope: DataScope, id: bigint): Promise<PeriodDetail> {
     const p = await this.repo.findPeriod(organizationId, id);
     if (!p) throw new NotFoundError('Period not found');
-    const covered = await this.coveredOf(organizationId, p);
+    const covered = await this.coveredOf(organizationId, scope, p);
     const item = this.figure(p, covered, todayUtc());
     const log = await this.repo.log(organizationId, p.id, p.plan_id);
     return {
@@ -130,15 +133,15 @@ export class PeriodService {
     };
   }
 
-  async calendar(organizationId: bigint, q: CalendarQuery): Promise<PeriodCalendar> {
+  async calendar(organizationId: bigint, scope: DataScope, q: CalendarQuery): Promise<PeriodCalendar> {
     const from = parseDate(q.from);
     const to = parseDate(q.to);
     const [periods, obligations] = await Promise.all([
       this.repo.periodsDueBetween(organizationId, from, to),
-      this.repo.obligationsDueBetween(organizationId, from, to),
+      this.repo.obligationsDueBetween(organizationId, scope, from, to),
     ]);
     return {
-      periods: await this.summarize(organizationId, periods),
+      periods: await this.summarize(organizationId, scope, periods),
       obligations: obligations.map((o) => ({
         id: o.id,
         code: o.code,
@@ -220,7 +223,7 @@ export class PeriodService {
   }
 
   /** "ປິດງວດ" — unpaid obligations stay in collection. */
-  async close(organizationId: bigint, userId: bigint, id: bigint): Promise<PeriodDetail> {
+  async close(organizationId: bigint, userId: bigint, scope: DataScope, id: bigint): Promise<PeriodDetail> {
     const p = await this.repo.findPeriod(organizationId, id);
     if (!p) throw new NotFoundError('Period not found');
     if (p.plan.status !== 'ACTIVE')
@@ -234,7 +237,7 @@ export class PeriodService {
       entityLabel: `${p.code} ${p.name}`,
       changes: [{ field: 'status', from: 'open', to: 'closed' }],
     });
-    return this.get(organizationId, id);
+    return this.get(organizationId, scope, id);
   }
 
   /** The due date an active period sets for an obligation of this sector, cycle and start — or null. */
@@ -315,8 +318,8 @@ export class PeriodService {
     }
   }
 
-  private coveredOf(organizationId: bigint, p: PeriodRow) {
-    return this.repo.covered(organizationId, {
+  private coveredOf(organizationId: bigint, scope: DataScope, p: PeriodRow) {
+    return this.repo.covered(organizationId, scope, {
       frequency: p.plan.frequency,
       sectors: p.plan.sectors,
       from: p.period_start,
@@ -325,7 +328,7 @@ export class PeriodService {
   }
 
   /** List rows with their figures: one obligation query per plan, matched to its cycles. */
-  private async summarize(organizationId: bigint, periods: PeriodRow[]): Promise<PeriodListItem[]> {
+  private async summarize(organizationId: bigint, scope: DataScope, periods: PeriodRow[]): Promise<PeriodListItem[]> {
     const plans = new Map<bigint, { plan: PlanRow; from: Date; to: Date }>();
     for (const p of periods) {
       const g = plans.get(p.plan_id);
@@ -339,7 +342,7 @@ export class PeriodService {
     for (const [planId, g] of plans) {
       pool.set(
         planId,
-        await this.repo.covered(organizationId, {
+        await this.repo.covered(organizationId, scope, {
           frequency: g.plan.frequency,
           sectors: g.plan.sectors,
           from: g.from,

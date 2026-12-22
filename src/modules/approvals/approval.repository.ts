@@ -130,9 +130,15 @@ export class ApprovalRepository extends BaseRepository {
     return this.db.approvalRequest.update({ where: { id }, data, include: withSteps });
   }
 
-  list(organizationId: bigint, opts: { status?: RequestStatus; type?: ApprovalType; limit: number; offset: number }) {
+  /** `scope` = the branch data scope's filter (`branchScopeService.approvalWhere`). */
+  list(
+    organizationId: bigint,
+    scope: Prisma.ApprovalRequestWhereInput,
+    opts: { status?: RequestStatus; type?: ApprovalType; limit: number; offset: number },
+  ) {
     const where: Prisma.ApprovalRequestWhereInput = {
       organization_id: organizationId,
+      ...scope,
       ...(opts.status ? { status: opts.status } : {}),
       ...(opts.type ? { type: opts.type } : {}),
     };
@@ -153,9 +159,9 @@ export class ApprovalRepository extends BaseRepository {
     return this.db.approvalRequest.count({ where: { organization_id: organizationId, type, status: 'PENDING' } });
   }
 
-  pending(organizationId: bigint, limit = 500) {
+  pending(organizationId: bigint, scope: Prisma.ApprovalRequestWhereInput = {}, limit = 500) {
     return this.db.approvalRequest.findMany({
-      where: { organization_id: organizationId, status: 'PENDING' },
+      where: { organization_id: organizationId, status: 'PENDING', ...scope },
       orderBy: { submitted_at: 'asc' },
       take: limit,
       include: withSteps,

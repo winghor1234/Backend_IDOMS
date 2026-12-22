@@ -1,4 +1,6 @@
 import { ConflictError } from '@/common/errors';
+import type { DataScope } from '@/common/access/data-scope';
+import { type BranchScopeService, branchScopeService } from '@/modules/branches/branch-scope.service';
 import { actorNames } from '@/common/people/actor-name.repository';
 import { isoDate } from '@/common/utils/date-only';
 import { paginate, type Paginated } from '@/common/utils/pagination';
@@ -36,10 +38,11 @@ export class DeskService {
     private readonly repo: DeskRepository = deskRepository,
     private readonly requests: ApprovalRepository = approvalRepository,
     private readonly approvals: ApprovalService = approvalService,
+    private readonly scopes: BranchScopeService = branchScopeService,
   ) {}
 
-  queue(organizationId: bigint): Promise<ApprovalRequestView[]> {
-    return this.approvals.pending(organizationId);
+  async queue(organizationId: bigint, scope: DataScope): Promise<ApprovalRequestView[]> {
+    return this.approvals.pending(organizationId, await this.scopes.approvalWhere(organizationId, scope));
   }
 
   async detail(organizationId: bigint, id: bigint): Promise<ApprovalDetail> {
@@ -131,7 +134,7 @@ export class DeskService {
     const step = r.steps.find((s) => s.step_no === r.current_step);
     if (r.status !== 'PENDING' || !step) throw new ConflictError('This request is not waiting for a decision');
     const deciders = step.assignee_ids.length ? step.assignee_ids : await this.deciders(organizationId, r.type, step.role);
-    const targets = remindTargets(deciders, r.submitted_by);
+    const targets = await this.scopes.whoSees(organizationId, 'approval', r.id, remindTargets(deciders, r.submitted_by));
     notifyUsers(
       targets.map((userId) => ({
         organizationId,
@@ -145,8 +148,9 @@ export class DeskService {
     return { notified: targets.length };
   }
 
-  private async filter(organizationId: bigint, q: HistoryQuery, limit: number, offset: number): Promise<HistoryFilter> {
+  private async filter(organizationId: bigint, scope: DataScope, q: HistoryQuery, limit: number, offset: number): Promise<HistoryFilter> {
     return {
+      scope: await this.scopes.approvalWhere(organizationId, scope),
       type: q.type,
       result: q.result,
       ...(q.month ? monthRange(q.month) : {}),
@@ -186,14 +190,14 @@ export class DeskService {
     return [rows, total];
   }
 
-  async history(organizationId: bigint, q: HistoryQuery): Promise<Paginated<DecisionRow>> {
-    const [rows, total] = await this.rows(organizationId, await this.filter(organizationId, q, q.limit, q.offset));
+  async history(organizationId: bigint, scope: DataScope, q: HistoryQuery): Promise<Paginated<DecisionRow>> {
+    const [rows, total] = await this.rows(organizationId, await this.filter(organizationId, scope, q, q.limit, q.offset));
     return paginate(rows, total, q);
   }
 
   /** "ສົ່ງອອກ Excel" — the same filters, every row (capped). */
-  async historyXlsx(organizationId: bigint, q: HistoryQuery): Promise<XlsxExport> {
-    const [rows] = await this.rows(organizationId, await this.filter(organizationId, q, EXPORT_LIMIT, 0));
+  async historyXlsx(organizationId: bigint, scope: DataScope, q: HistoryQuery): Promise<XlsxExport> {
+    const [rows] = await this.rows(organizationId, await this.filter(organizationId, scope, q, EXPORT_LIMIT, 0));
     return {
       filename: `approval-history${q.month ? `-${q.month}` : ''}.xlsx`,
       sheets: [

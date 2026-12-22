@@ -279,7 +279,7 @@ model OrganizationMember {
   status_reason         String?
   /// Work unit (ໜ່ວຍງານ): TRACKING | INSPECTION | FINANCE | OFFICE — a label on the account, not a permission.
   unit                  String?      @db.VarChar(20)
-  /// ສາຂາ the member belongs to (a label: everyone still sees every branch's data).
+  /// ສາຂາ the member belongs to. None or the main branch = sees every branch; else only its own (common/access/data-scope.ts).
   branch_id             BigInt?
   created_at            DateTime     @default(now())
   updated_at            DateTime     @default(now()) @updatedAt
@@ -749,7 +749,7 @@ model Company {
   phone           String? @db.VarChar(32)
   email           String?
   note            String?
-  /// ສາຂາຮັບຜິດຊອບ
+  /// ສາຂາຮັບຜິດຊອບ — owns the business and everything under it (data scope); NULL only when the org has no main branch
   branch_id       BigInt?
 
   created_by BigInt?
@@ -1696,6 +1696,7 @@ model Branch {
   managers      BranchManager[]
   members       OrganizationMember[]
   companies     Company[]
+  complaints    Complaint[]
 
   @@unique([organization_id, code])
   @@index([organization_id, is_active])
@@ -2166,6 +2167,8 @@ model Complaint {
   received_date   DateTime          @db.Date
   due_date        DateTime          @db.Date // received + the priority's days
   project_id      BigInt? // null = ຍັງບໍ່ຮູ້ວ່າແມ່ນທຸລະກິດໃດ
+  /// Branch data scope of a complaint with no business: the recorder's branch (a linked one follows its business).
+  branch_id       BigInt?
 
   is_anonymous      Boolean @default(false)
   complainant_name  String? @db.VarChar(200)
@@ -2190,6 +2193,7 @@ model Complaint {
   deleted_at DateTime?
 
   project Project?         @relation(fields: [project_id], references: [id], onDelete: Restrict)
+  branch  Branch?          @relation(fields: [branch_id], references: [id], onDelete: SetNull)
   entries ComplaintEntry[]
   files   ComplaintFile[]
 
@@ -2198,6 +2202,7 @@ model Complaint {
   @@index([organization_id, received_date])
   @@index([project_id])
   @@index([officer_id])
+  @@index([branch_id])
   @@map("complaint")
 }
 

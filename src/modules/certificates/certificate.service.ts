@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import type { DataScope } from '@/common/access/data-scope';
 import { AuditAction } from '@/generated/prisma/client';
 import { AUDIT_ENTITY, recordAudit } from '@/common/audit';
 import { ConflictError, NotFoundError } from '@/common/errors';
@@ -45,8 +46,8 @@ export const toReadyItem = (o: ReadyRow): ReadyItem => ({
 export class CertificateService {
   constructor(private readonly repo: CertificateRepository = certificateRepository) {}
 
-  async list(organizationId: bigint, query: ListCertificatesQuery): Promise<Paginated<CertificateView>> {
-    const [rows, total] = await this.repo.list(organizationId, query);
+  async list(organizationId: bigint, scope: DataScope, query: ListCertificatesQuery): Promise<Paginated<CertificateView>> {
+    const [rows, total] = await this.repo.list(organizationId, scope, query);
     return paginate(await this.toViews(rows), total, query);
   }
 
@@ -56,13 +57,13 @@ export class CertificateService {
     return (await this.toViews([c]))[0]!;
   }
 
-  async ready(organizationId: bigint, query: ReadyQuery): Promise<Paginated<ReadyItem>> {
-    const [rows, total] = await this.repo.ready(organizationId, query.q, query);
+  async ready(organizationId: bigint, scope: DataScope, query: ReadyQuery): Promise<Paginated<ReadyItem>> {
+    const [rows, total] = await this.repo.ready(organizationId, scope, query.q, query);
     return paginate(rows.map(toReadyItem), total, query);
   }
 
-  summary(organizationId: bigint): Promise<CertificateSummary> {
-    return this.repo.summary(organizationId);
+  summary(organizationId: bigint, scope: DataScope): Promise<CertificateSummary> {
+    return this.repo.summary(organizationId, scope);
   }
 
   /** Public, by the QR token or the printed code: enough to tell a real certificate from a fake. */

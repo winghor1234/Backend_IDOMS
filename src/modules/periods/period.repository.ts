@@ -1,4 +1,6 @@
 import type { Frequency, ObligationStatus, Prisma, Sector } from '@/generated/prisma/client';
+import type { DataScope } from '@/common/access/data-scope';
+import { obligationScope } from '@/common/access/scope-where';
 import { AUDIT_ENTITY } from '@/common/audit';
 import { BaseRepository } from '@/infra/prisma';
 
@@ -110,10 +112,11 @@ export class PeriodRepository extends BaseRepository {
   }
 
   /** Issued obligations of these sectors and cycle whose period starts between two days. */
-  covered(organizationId: bigint, f: { frequency: Frequency; sectors: Sector[]; from: Date; to: Date }) {
+  covered(organizationId: bigint, scope: DataScope, f: { frequency: Frequency; sectors: Sector[]; from: Date; to: Date }) {
     return this.db.obligation.findMany({
       where: {
         organization_id: organizationId,
+        AND: [obligationScope(scope)],
         ...this.notDeleted,
         status: { in: ISSUED },
         period_start: { gte: f.from, lte: f.to },
@@ -125,9 +128,9 @@ export class PeriodRepository extends BaseRepository {
     });
   }
 
-  obligationsDueBetween(organizationId: bigint, from: Date, to: Date) {
+  obligationsDueBetween(organizationId: bigint, scope: DataScope, from: Date, to: Date) {
     return this.db.obligation.findMany({
-      where: { organization_id: organizationId, ...this.notDeleted, status: { in: ISSUED }, due_date: { gte: from, lte: to } },
+      where: { organization_id: organizationId, ...obligationScope(scope), ...this.notDeleted, status: { in: ISSUED }, due_date: { gte: from, lte: to } },
       select: { id: true, code: true, status: true, balance: true, due_date: true, project: { select: { company: { select: { name: true } } } } },
       orderBy: { due_date: 'asc' },
     });

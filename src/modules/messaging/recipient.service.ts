@@ -1,4 +1,5 @@
 import { isoDate, todayUtc } from '@/common/utils/date-only';
+import type { DataScope } from '@/common/access/data-scope';
 import type { AUDIENCES, RecipientsQuery } from '@/modules/messaging/messaging.schema';
 import type { RecipientItem, RecipientPreview } from '@/modules/messaging/messaging.types';
 import {
@@ -42,33 +43,34 @@ function toItem(t: Target): RecipientItem {
 export class RecipientService {
   constructor(private readonly repo: RecipientRepository = recipientRepository) {}
 
-  async resolve(organizationId: bigint, audience: Audience, companyIds: bigint[] = [], now: Date = new Date()): Promise<Target[]> {
+  /** `scope` = the sender's branch data scope: no audience reaches another branch's businesses. */
+  async resolve(organizationId: bigint, scope: DataScope, audience: Audience, companyIds: bigint[] = [], now: Date = new Date()): Promise<Target[]> {
     const today = todayUtc(now);
     if (audience === 'DUE_SOON') {
       const to = new Date(today.getTime() + (DUE_SOON_DAYS + 1) * DAY_MS);
-      return (await this.repo.openObligations(organizationId, REMINDABLE, { from: today, to })).map(fromObligation);
+      return (await this.repo.openObligations(organizationId, scope, REMINDABLE, { from: today, to })).map(fromObligation);
     }
     if (audience === 'OVERDUE') {
-      return (await this.repo.openObligations(organizationId, REMINDABLE, { to: today })).map(fromObligation);
+      return (await this.repo.openObligations(organizationId, scope, REMINDABLE, { to: today })).map(fromObligation);
     }
-    const companies = await this.repo.companies(organizationId, audience === 'PICK' ? { ids: companyIds } : {});
-    return this.withNearestObligation(organizationId, companies);
+    const companies = await this.repo.companies(organizationId, scope, audience === 'PICK' ? { ids: companyIds } : {});
+    return this.withNearestObligation(organizationId, scope, companies);
   }
 
   /** The count + list the form shows; PICK without ids is the picker's search ("ເລືອກເອງ", by `q`). */
-  async preview(organizationId: bigint, query: RecipientsQuery): Promise<RecipientPreview> {
+  async preview(organizationId: bigint, scope: DataScope, query: RecipientsQuery): Promise<RecipientPreview> {
     if (query.audience === 'PICK' && !query.company_ids?.length) {
-      const companies = await this.repo.companies(organizationId, { q: query.q || undefined, take: PICKER_LIMIT });
+      const companies = await this.repo.companies(organizationId, scope, { q: query.q || undefined, take: PICKER_LIMIT });
       return { total: companies.length, items: companies.map((company) => toItem({ company, obligation: null })) };
     }
-    const targets = await this.resolve(organizationId, query.audience, query.company_ids ?? []);
+    const targets = await this.resolve(organizationId, scope, query.audience, query.company_ids ?? []);
     return { total: targets.length, items: targets.slice(0, PREVIEW_LIMIT).map(toItem) };
   }
 
   /** A business-wide message still fills {ເລກພັນທະ} / {ຍອດເງິນ} from its nearest open obligation. */
-  private async withNearestObligation(organizationId: bigint, companies: CompanyContactRow[]): Promise<Target[]> {
+  private async withNearestObligation(organizationId: bigint, scope: DataScope, companies: CompanyContactRow[]): Promise<Target[]> {
     if (!companies.length) return [];
-    const open = await this.repo.openObligations(organizationId, REMINDABLE, {}, companies.map((c) => c.id));
+    const open = await this.repo.openObligations(organizationId, scope, REMINDABLE, {}, companies.map((c) => c.id));
     const nearest = new Map<string, OpenObligationRow>();
     for (const o of open) {
       const key = o.project.company.id.toString();

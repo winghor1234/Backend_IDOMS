@@ -1,4 +1,6 @@
 import type { ObligationStatus, Prisma } from '@/generated/prisma/client';
+import type { DataScope } from '@/common/access/data-scope';
+import { obligationScope, paymentScope } from '@/common/access/scope-where';
 import { AUDIT_ENTITY } from '@/common/audit';
 import { BaseRepository } from '@/infra/prisma';
 import { orderByOf, type SortOrder } from '@/common/utils/sorting';
@@ -53,11 +55,12 @@ type ListPage = { sort: PaymentSortField; order: SortOrder; limit: number; offse
 /** Payment (+ allocations), banks, and the sums behind the finance pages. */
 export class PaymentRepository extends BaseRepository {
   /** Every filter but the status (the tabs count across statuses). */
-  private whereOf(organizationId: bigint, f: Omit<PaymentFilters, 'status'>): Prisma.PaymentWhereInput {
+  private whereOf(organizationId: bigint, scope: DataScope, f: Omit<PaymentFilters, 'status'>): Prisma.PaymentWhereInput {
     const month = f.verified_month ? monthRange(f.verified_month) : null;
     return {
       organization_id: organizationId,
       ...this.notDeleted,
+      ...paymentScope(scope),
       ...(f.channel ? { channel: f.channel } : {}),
       ...(f.bank ? { bank: { code: f.bank } } : {}),
       ...(month ? { verified_at: { gte: month.from, lt: month.to } } : {}),
@@ -75,8 +78,8 @@ export class PaymentRepository extends BaseRepository {
     };
   }
 
-  async list(organizationId: bigint, f: PaymentFilters, page: ListPage) {
-    const base = this.whereOf(organizationId, f);
+  async list(organizationId: bigint, scope: DataScope, f: PaymentFilters, page: ListPage) {
+    const base = this.whereOf(organizationId, scope, f);
     const where = { ...base, ...(f.status ? { status: f.status } : {}) };
     const [rows, sum, byStatus] = await Promise.all([
       this.db.payment.findMany({
@@ -127,7 +130,7 @@ export class PaymentRepository extends BaseRepository {
   }
 
   /** Obligations a payment may be recorded on: payable, a balance, nothing waiting for a decision. */
-  async payable(organizationId: bigint, q: string | undefined, limit = 50) {
+  async payable(organizationId: bigint, scope: DataScope, q: string | undefined, limit = 50) {
     const waiting = await this.db.approvalRequest.findMany({
       where: { organization_id: organizationId, entity_type: 'obligation', status: 'PENDING' },
       select: { entity_id: true },
@@ -136,6 +139,7 @@ export class PaymentRepository extends BaseRepository {
       where: {
         organization_id: organizationId,
         ...this.notDeleted,
+        ...obligationScope(scope),
         status: { in: [...PAYABLE] },
         balance: { gt: 0 },
         id: { notIn: waiting.map((w) => w.entity_id) },
@@ -187,8 +191,9 @@ export class PaymentRepository extends BaseRepository {
       .then((b) => b.id);
   }
 
-  async totals(organizationId: bigint, monthStart: Date) {
-    const live = { organization_id: organizationId, ...this.notDeleted };
+  async totals(organizationId: bigint, scope: DataScope, monthStart: Date) {
+    const org = { organization_id: organizationId, ...this.notDeleted };
+    const live = { ...org, ...paymentScope(scope) };
     const [waiting, received, receivedMonth, outstanding] = await Promise.all([
       this.db.payment.aggregate({ where: { ...live, status: 'PENDING_VERIFY' }, _sum: { amount: true }, _count: { _all: true } }),
       this.db.payment.aggregate({ where: { ...live, status: 'VERIFIED' }, _sum: { amount: true }, _count: { _all: true } }),
@@ -198,7 +203,7 @@ export class PaymentRepository extends BaseRepository {
         _count: { _all: true },
       }),
       this.db.obligation.aggregate({
-        where: { ...live, status: { in: OUTSTANDING } },
+        where: { ...org, ...obligationScope(scope), status: { in: OUTSTANDING } },
         _sum: { balance: true },
         _count: { _all: true },
       }),
@@ -211,11 +216,12 @@ export class PaymentRepository extends BaseRepository {
   }
 
   /** Payments that can show in the monthly bars since `from` (verified or still waiting). */
-  monthRows(organizationId: bigint, from: Date) {
+  monthRows(organizationId: bigint, scope: DataScope, from: Date) {
     return this.db.payment.findMany({
       where: {
         organization_id: organizationId,
         ...this.notDeleted,
+        ...paymentScope(scope),
         OR: [
           { status: 'VERIFIED', verified_at: { gte: from } },
           { status: 'PENDING_VERIFY', created_at: { gte: from } },
@@ -226,9 +232,9 @@ export class PaymentRepository extends BaseRepository {
   }
 
   /** Open balances with their due date, for "ອາຍຸຍອດຄ້າງ". */
-  openBalances(organizationId: bigint) {
+  openBalances(organizationId: bigint, scope: DataScope) {
     return this.db.obligation.findMany({
-      where: { organization_id: organizationId, ...this.notDeleted, status: { in: OUTSTANDING }, balance: { gt: 0 } },
+      where: { organization_id: organizationId, ...this.notDeleted, ...obligationScope(scope), status: { in: OUTSTANDING }, balance: { gt: 0 } },
       select: { balance: true, due_date: true },
     });
   }

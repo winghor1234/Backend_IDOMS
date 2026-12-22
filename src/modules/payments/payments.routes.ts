@@ -1,4 +1,5 @@
 import { broadcastWrites } from '@/common/realtime/data-changed';
+import { scopedById } from '@/modules/branches/branch-scope.middleware';
 import { Router } from 'express';
 import { asyncHandler } from '@/common/utils/asyncHandler';
 import { authGuard, requirePermission, validate } from '@/common/middleware';
@@ -23,6 +24,8 @@ import {
  */
 export const paymentsRoutes = Router();
 paymentsRoutes.use(broadcastWrites('payments'));
+// Branch data scope: a payment of another branch is 404 on every `/:id…` route.
+paymentsRoutes.use('/:id', ...scopedById('payment'));
 
 const read = [authGuard, requirePermission('payments.read')];
 const record = [authGuard, requirePermission('payments.record')];

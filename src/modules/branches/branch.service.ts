@@ -1,6 +1,7 @@
 import { AuditAction } from '@/generated/prisma/client';
 import { AUDIT_ENTITY, recordAudit } from '@/common/audit';
-import { BadRequestError, BranchConflictError, BranchInUseError, NotFoundError } from '@/common/errors';
+import { type DataScope, dataScopeOf, defaultCompanyBranch, inScope } from '@/common/access/data-scope';
+import { BadRequestError, BranchConflictError, BranchInUseError, ForbiddenError, NotFoundError } from '@/common/errors';
 import { isUniqueViolation } from '@/common/errors/trashed-conflict';
 import { actorNames } from '@/common/people/actor-name.repository';
 import { withTransaction } from '@/infra/prisma';
@@ -63,8 +64,34 @@ export class BranchService {
     return { items: await this.views(organizationId, rows), counts };
   }
 
-  options(organizationId: bigint): Promise<BranchOption[]> {
-    return this.repo.options(organizationId);
+  /** Active branches; `mine` = only those the user may file a business under. */
+  async options(organizationId: bigint, userId: bigint, mine = false): Promise<BranchOption[]> {
+    const scope = mine ? await this.scopeOf(organizationId, userId) : null;
+    return this.repo.options(organizationId, scope && !scope.all ? scope.branchId : undefined);
+  }
+
+  /** Which records the user sees — see `common/access/data-scope.ts`. */
+  async scopeOf(organizationId: bigint, userId: bigint): Promise<DataScope> {
+    return dataScopeOf(await this.repo.memberBranch(organizationId, userId));
+  }
+
+  /**
+   * The branch to store on a business being created (`current` undefined) or edited. None asked →
+   * create: the user's own / the main branch; edit: unchanged. Staff of a provincial branch work
+   * only inside it.
+   */
+  async companyBranch(
+    organizationId: bigint,
+    userId: bigint,
+    asked: bigint | null | undefined,
+    current?: bigint | null,
+  ): Promise<bigint | null | undefined> {
+    const scope = await this.scopeOf(organizationId, userId);
+    if (current !== undefined && !inScope(scope, current)) throw notPermitted(current);
+    if (asked == null) return current === undefined ? defaultCompanyBranch(scope, await this.repo.mainId(organizationId)) : undefined;
+    if (!inScope(scope, asked)) throw notPermitted(asked);
+    await this.assertAssignable(organizationId, asked, current);
+    return asked;
   }
 
   async get(organizationId: bigint, id: bigint): Promise<BranchDetail> {
@@ -223,5 +250,8 @@ export class BranchService {
     }
   }
 }
+
+const notPermitted = (branchId: bigint | null) =>
+  new ForbiddenError('This business belongs to another branch', { error: 'branch_not_permitted', branch_id: branchId?.toString() ?? null });
 
 export const branchService = new BranchService();

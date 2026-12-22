@@ -31,6 +31,7 @@ export const ERROR_LO: Record<ImportErrorCode, string> = {
   PERIOD_MISMATCH: 'ວັນທີບໍ່ກົງກັບຮອບ',
   DUE_BEFORE_START: 'ກຳນົດສົ່ງກ່ອນວັນເລີ່ມ',
   NO_AMOUNT: 'ໜ່ວຍທຸລະກິດຍັງບໍ່ໄດ້ກຳນົດຍອດພັນທະ',
+  OTHER_BRANCH: 'ໜ່ວຍທຸລະກິດນີ້ຢູ່ສາຂາອື່ນ',
 };
 
 /** Format notes of the template's second sheet. */

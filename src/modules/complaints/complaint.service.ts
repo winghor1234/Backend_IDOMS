@@ -1,4 +1,6 @@
 import { AUDIT_ENTITY, recordAudit } from '@/common/audit';
+import { ALL_BRANCHES, type DataScope, inScope } from '@/common/access/data-scope';
+import { branchService, type BranchService } from '@/modules/branches/branch.service';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '@/common/errors';
 import { fileRefs } from '@/common/files/file-ref.repository';
 import { actorNames } from '@/common/people/actor-name.repository';
@@ -49,6 +51,8 @@ const yymm = (d: Date) => isoDate(d).slice(2, 7).replace('-', '');
 export interface Actor {
   userId: bigint;
   perms: string[];
+  /** Branch data scope (`common/access/data-scope.ts`). */
+  scope: DataScope;
 }
 
 /**
@@ -61,11 +65,15 @@ export class ComplaintService {
     private readonly repo: ComplaintRepository = complaintRepository,
     private readonly staff: Pick<StaffRepository, 'withPermission'> = staffRepository,
     private readonly messages: Pick<MessageService, 'create'> = messageService,
+    private readonly branches: Pick<BranchService, 'scopeOf'> = branchService,
   ) {}
 
-  async list(organizationId: bigint, q: ListComplaintsQuery): Promise<ComplaintList> {
+  async list(organizationId: bigint, scope: DataScope, q: ListComplaintsQuery): Promise<ComplaintList> {
     const today = todayUtc();
-    const [[rows, total], counts] = await Promise.all([this.repo.list(organizationId, q, today, q), this.repo.countTabs(organizationId, q, today)]);
+    const [[rows, total], counts] = await Promise.all([
+      this.repo.list(organizationId, scope, q, today, q),
+      this.repo.countTabs(organizationId, scope, q, today),
+    ]);
     const who = await actorNames.lookup(rows.map((r) => r.officer_id));
     return { ...paginate(rows.map((r) => toListItem(r, who, today)), total, q), counts };
   }
@@ -76,7 +84,7 @@ export class ComplaintService {
     const [files, history, previous] = await Promise.all([
       fileRefs.metaOf(organizationId, c.files.map((f) => f.file_id)),
       this.repo.history(organizationId, id),
-      hidden ? [] : this.repo.sameComplainant(organizationId, id, c.complainant_phone, c.complainant_email),
+      hidden ? [] : this.repo.sameComplainant(organizationId, actor.scope, id, c.complainant_phone, c.complainant_email),
     ]);
     const who = await actorNames.lookup([c.officer_id, c.decided_by, ...c.entries.map((e) => e.created_by), ...c.files.map((f) => f.created_by)]);
     return {
@@ -150,6 +158,8 @@ export class ComplaintService {
         ...this.fields(input),
         received_date: received,
         due_date: dueDateOf(received, input.priority),
+        // Scope of a complaint with no business: the recorder's branch (none = all-branch staff only).
+        branch_id: actor.scope.all ? null : actor.scope.branchId,
         created_by: actor.userId,
         updated_by: actor.userId,
       });
@@ -188,8 +198,9 @@ export class ComplaintService {
   async assign(organizationId: bigint, actor: Actor, input: AssignInput): Promise<{ count: number }> {
     const workers = new Set((await this.staff.withPermission(organizationId, WORK)).map(String));
     if (!workers.has(String(input.officer_id))) throw new BadRequestError('The officer cannot investigate complaints');
-    const rows = await this.repo.byIds(organizationId, input.ids);
+    const rows = await this.repo.byIds(organizationId, actor.scope, input.ids);
     if (rows.length !== new Set(input.ids.map(String)).size) throw new NotFoundError('Complaint not found');
+    await this.assertOfficerSees(organizationId, input.officer_id, rows);
     const bad = rows.find((r) => !canStep('assign', r.status));
     if (bad) throw new ConflictError(`${bad.code} can no longer be assigned`);
     const officer = (await actorNames.lookup([input.officer_id]))(input.officer_id);
@@ -284,9 +295,11 @@ export class ComplaintService {
     return this.repo.openOfProject(organizationId, projectId);
   }
 
-  async exportXlsx(organizationId: bigint, q: ExportComplaintsQuery): Promise<XlsxExport> {
+  async exportXlsx(organizationId: bigint, scope: DataScope, q: ExportComplaintsQuery): Promise<XlsxExport> {
     const today = todayUtc();
-    const rows = q.ids ? await this.repo.byIds(organizationId, q.ids) : (await this.repo.list(organizationId, q as ComplaintFilters, today, { limit: EXPORT_LIMIT, offset: 0 }))[0];
+    const rows = q.ids
+      ? await this.repo.byIds(organizationId, scope, q.ids)
+      : (await this.repo.list(organizationId, scope, q as ComplaintFilters, today, { limit: EXPORT_LIMIT, offset: 0 }))[0];
     const who = await actorNames.lookup(rows.map((r) => r.officer_id));
     return {
       filename: `complaints-${isoDate(today)}.xlsx`,
@@ -332,6 +345,14 @@ export class ComplaintService {
     };
   }
 
+  /** The investigator must be able to see every complaint handed over (same branch, or all branches). */
+  private async assertOfficerSees(organizationId: bigint, officerId: bigint, rows: Array<{ project: { company: { branch_id: bigint | null } } | null; branch_id: bigint | null }>) {
+    const scope = await this.branches.scopeOf(organizationId, officerId);
+    if (rows.some((r) => !inScope(scope, r.project ? r.project.company.branch_id : r.branch_id))) {
+      throw new BadRequestError('The officer works in another branch');
+    }
+  }
+
   private async assertRefs(organizationId: bigint, projectId: bigint | null, fileIds: bigint[]) {
     if (projectId && !(await this.repo.project(organizationId, projectId))) throw new NotFoundError('Business not found');
     if (fileIds.length && !(await fileRefs.allExist(organizationId, fileIds))) throw new BadRequestError('A file was not found');
@@ -373,7 +394,7 @@ export class ComplaintService {
   private async notifyBusiness(organizationId: bigint, userId: bigint, c: ComplaintDetailRow, input: ResolveInput) {
     if (!c.project) return;
     try {
-      await this.messages.create(organizationId, userId, {
+      await this.messages.create(organizationId, userId, ALL_BRANCHES, {
         category: 'ASSESSMENT',
         channels: ['EMAIL'],
         template_id: null,

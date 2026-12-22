@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { dataScopeOf } from '@/modules/branches/branch-scope.middleware';
 import { orgOf, userOf, queryOf } from '@/common/http/auth-context';
 import { idOf } from '@/common/http/params';
 import { sendXlsx } from '@/common/utils/xlsx';
@@ -9,17 +10,17 @@ import type { ExportPaymentsQuery, ListPaymentsQuery } from '@/modules/payments/
 export const paymentsController = {
   /** GET /payments — every payment (filters + tab counts); receipts = `status=VERIFIED`. */
   async list(req: Request, res: Response): Promise<void> {
-    res.json(await paymentService.list(orgOf(req), queryOf<ListPaymentsQuery>(req)));
+    res.json(await paymentService.list(orgOf(req), await dataScopeOf(req), queryOf<ListPaymentsQuery>(req)));
   },
 
   /** GET /payments/summary — the finance overview. */
   async summary(req: Request, res: Response): Promise<void> {
-    res.json(await financeReportService.summary(orgOf(req)));
+    res.json(await financeReportService.summary(orgOf(req), await dataScopeOf(req)));
   },
 
   /** GET /payments/export.xlsx — the list's filters. */
   async exportXlsx(req: Request, res: Response): Promise<void> {
-    await sendXlsx(res, await financeReportService.exportXlsx(orgOf(req), queryOf<ExportPaymentsQuery>(req)));
+    await sendXlsx(res, await financeReportService.exportXlsx(orgOf(req), await dataScopeOf(req), queryOf<ExportPaymentsQuery>(req)));
   },
 
   /** GET /payments/check-reference?ref=&exclude= — is this bank reference used already? */
@@ -30,7 +31,7 @@ export const paymentsController = {
 
   /** GET /payments/payable?q= — obligations a payment can be recorded on. */
   async payable(req: Request, res: Response): Promise<void> {
-    res.json(await paymentService.payable(orgOf(req), queryOf<{ q?: string }>(req).q));
+    res.json(await paymentService.payable(orgOf(req), await dataScopeOf(req), queryOf<{ q?: string }>(req).q));
   },
 
   /** GET /payments/:id */

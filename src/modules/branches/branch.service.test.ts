@@ -41,7 +41,7 @@ const noTransaction = ((fn: (tx: never) => Promise<unknown>) => fn(undefined as 
 const people = { lookup: async () => () => null };
 
 /** In-memory repository: just enough of BranchRepository for the service rules. */
-function setup(usage: Record<string, BranchUsage> = {}, members: bigint[] = [USER]) {
+function setup(usage: Record<string, BranchUsage> = {}, members: bigint[] = [USER], userBranch: bigint | null = null) {
   const rows: BranchRow[] = [
     branch(1n, 'HQ-VTE', { is_main: true }),
     branch(2n, 'BR-LPB'),
@@ -68,6 +68,8 @@ function setup(usage: Record<string, BranchUsage> = {}, members: bigint[] = [USE
       for (const r of rows) r.is_main = false;
     },
     delete: async (id: bigint) => deleted.push(id),
+    memberBranch: async () => rows.find((r) => r.id === userBranch) ?? null,
+    mainId: async () => rows.find((r) => r.is_main)?.id ?? null,
     isActiveMember: async (_o: bigint, userId: bigint) => members.includes(userId),
     addManager: async (_b: bigint, userId: bigint) => managers.push(userId),
   };
@@ -120,5 +122,20 @@ describe('BranchService', () => {
     await expect(service.assertAssignable(ORG, 3n, 3n)).resolves.toBeUndefined();
     await expect(service.assertAssignable(ORG, 404n)).rejects.toThrow(/Unknown branch/);
     await expect(service.assertAssignable(ORG, null)).resolves.toBeUndefined();
+  });
+
+  describe('companyBranch (data scope)', () => {
+    it('files a new business under the own branch, else the main one', async () => {
+      expect(await setup({}, [USER], 2n).service.companyBranch(ORG, USER, undefined)).toBe(2n);
+      expect(await setup().service.companyBranch(ORG, USER, undefined)).toBe(1n);
+      expect(await setup({}, [USER], 1n).service.companyBranch(ORG, USER, 2n)).toBe(2n);
+    });
+
+    it('keeps provincial staff inside their branch', async () => {
+      const { service } = setup({}, [USER], 2n);
+      await expect(service.companyBranch(ORG, USER, 1n)).rejects.toMatchObject({ statusCode: 403 });
+      await expect(service.companyBranch(ORG, USER, undefined, 1n)).rejects.toMatchObject({ statusCode: 403 });
+      expect(await service.companyBranch(ORG, USER, undefined, 2n)).toBeUndefined();
+    });
   });
 });

@@ -1,4 +1,5 @@
 import { broadcastWrites } from '@/common/realtime/data-changed';
+import { inBranch, scopedById } from '@/modules/branches/branch-scope.middleware';
 import { Router } from 'express';
 import { asyncHandler } from '@/common/utils/asyncHandler';
 import { authGuard, requirePermission, validate } from '@/common/middleware';
@@ -20,6 +21,8 @@ import {
  */
 export const certificatesRoutes = Router();
 certificatesRoutes.use(broadcastWrites('certificates'));
+// Branch data scope: a certificate of another branch is 404 on every `/:id…` route (not the public check).
+certificatesRoutes.use('/:id', ...scopedById('certificate'));
 
 const read = [authGuard, requirePermission('certificates.read')];
 const issue = [authGuard, requirePermission('certificates.issue')];
@@ -30,7 +33,13 @@ certificatesRoutes.get('/ready', ...read, validate({ query: readyQuery }), async
 certificatesRoutes.get('/summary', ...read, asyncHandler(c.summary));
 certificatesRoutes.get('/export.xlsx', ...read, validate({ query: exportCertificatesQuery }), asyncHandler(c.exportXlsx));
 certificatesRoutes.get('/:id', ...read, validate({ params: certificateIdParam }), asyncHandler(c.get));
-certificatesRoutes.post('/', ...issue, validate({ body: issueCertificateSchema }), asyncHandler(c.issue));
+certificatesRoutes.post(
+  '/',
+  ...issue,
+  validate({ body: issueCertificateSchema }),
+  inBranch('obligation', (req) => req.body.obligation_id),
+  asyncHandler(c.issue),
+);
 certificatesRoutes.post(
   '/:id/revoke',
   ...issue,

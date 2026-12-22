@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { dataScopeOf } from '@/modules/branches/branch-scope.middleware';
 import { orgOf, queryOf, userOf } from '@/common/http/auth-context';
 import { idOf } from '@/common/http/params';
 import { sendXlsx } from '@/common/utils/xlsx';
@@ -8,17 +9,17 @@ import type { ExtensionFilters, ExtensionOptionsQuery, ListExtensionsQuery } fro
 export const extensionsController = {
   /** GET /extensions */
   async list(req: Request, res: Response): Promise<void> {
-    res.json(await extensionService.list(orgOf(req), queryOf<ListExtensionsQuery>(req)));
+    res.json(await extensionService.list(orgOf(req), await dataScopeOf(req), queryOf<ListExtensionsQuery>(req)));
   },
 
   /** GET /extensions/options */
   async options(req: Request, res: Response): Promise<void> {
-    res.json(await extensionService.options(orgOf(req), queryOf<ExtensionOptionsQuery>(req).q));
+    res.json(await extensionService.options(orgOf(req), await dataScopeOf(req), queryOf<ExtensionOptionsQuery>(req).q));
   },
 
   /** GET /extensions/export.xlsx */
   async exportXlsx(req: Request, res: Response): Promise<void> {
-    await sendXlsx(res, await extensionService.exportXlsx(orgOf(req), queryOf<ExtensionFilters>(req)));
+    await sendXlsx(res, await extensionService.exportXlsx(orgOf(req), await dataScopeOf(req), queryOf<ExtensionFilters>(req)));
   },
 
   /** GET /extensions/:id */

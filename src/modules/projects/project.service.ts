@@ -16,6 +16,7 @@ import { type ApprovalService, approvalService, type Decision, type DecisionOutc
 import { obligationService, type ObligationService } from '@/modules/obligations/obligation.service';
 import { auditReportService } from '@/modules/audits/audit-report.service';
 import { complaintService } from '@/modules/complaints/complaint.service';
+import { branchService, type BranchService } from '@/modules/branches/branch.service';
 import {
   type ProjectDetailRow,
   type ProjectListRow,
@@ -183,12 +184,17 @@ export class ProjectService {
     private readonly geo: GeoService = geoService,
     private readonly obligations: ObligationService = obligationService,
     private readonly approvals: ApprovalService = approvalService,
+    private readonly branches: BranchService = branchService,
   ) {}
 
   private async rows(organizationId: bigint, userId: bigint, query: ExportProjectsQuery, limit: number, offset: number) {
-    const verdicts = await auditReportService.verdicts(organizationId, thisYear());
+    const [verdicts, scope] = await Promise.all([
+      auditReportService.verdicts(organizationId, thisYear()),
+      this.branches.scopeOf(organizationId, userId),
+    ]);
     const [rows, total] = await this.repo.list(organizationId, {
       ...query,
+      scope,
       ...(query.compliance ? complianceIds(verdicts, query.compliance) : {}),
       limit,
       offset,
@@ -205,10 +211,12 @@ export class ProjectService {
   }
 
   /** Tab counts: all, active, license expiring within `EXPIRING_DAYS`, switched off, drafts. */
-  async summary(organizationId: bigint): Promise<ProjectSummary> {
-    const [{ byStatus, expiring }, verdicts] = await Promise.all([
-      this.repo.summary(organizationId, new Date(Date.now() + EXPIRING_DAYS * DAY_MS)),
+  async summary(organizationId: bigint, userId: bigint): Promise<ProjectSummary> {
+    const scope = await this.branches.scopeOf(organizationId, userId);
+    const [{ byStatus, expiring }, verdicts, inScope] = await Promise.all([
+      this.repo.summary(organizationId, scope, new Date(Date.now() + EXPIRING_DAYS * DAY_MS)),
       auditReportService.verdicts(organizationId, thisYear()),
+      this.repo.idsIn(organizationId, scope),
     ]);
     const count = (...s: ProjectStatus[]) => byStatus.filter((r) => s.includes(r.status)).reduce((n, r) => n + r.count, 0);
     return {
@@ -218,7 +226,7 @@ export class ProjectService {
       suspended: count('SUSPENDED'),
       pending: count('PENDING_REVIEW'),
       draft: count('DRAFT', 'RETURNED'),
-      non: [...verdicts.values()].filter((v) => v.verdict === 'NON').length,
+      non: [...verdicts].filter(([id, v]) => v.verdict === 'NON' && (!inScope || inScope.has(String(id)))).length,
     };
   }
 

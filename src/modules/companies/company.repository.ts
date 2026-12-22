@@ -1,4 +1,6 @@
 import type { Prisma } from '@/generated/prisma/client';
+import type { DataScope } from '@/common/access/data-scope';
+import { companyScope } from '@/common/access/scope-where';
 import { BaseRepository } from '@/infra/prisma';
 
 const liveContacts = { where: { deleted_at: null }, orderBy: [{ is_primary: 'desc' }, { id: 'asc' }] } satisfies Prisma.Company$contactsArgs;
@@ -28,10 +30,11 @@ export type CompanyDetailRow = Prisma.CompanyGetPayload<{ include: typeof compan
 
 /** Company is soft-deleted; every read excludes trashed rows. */
 export class CompanyRepository extends BaseRepository {
-  list(organizationId: bigint, opts: { q?: string; limit: number; offset: number }) {
+  list(organizationId: bigint, opts: { scope: DataScope; q?: string; limit: number; offset: number }) {
     const where: Prisma.CompanyWhereInput = {
       organization_id: organizationId,
       ...this.notDeleted,
+      ...companyScope(opts.scope),
       ...(opts.q
         ? {
             OR: [
@@ -54,7 +57,7 @@ export class CompanyRepository extends BaseRepository {
 
   /** TIN is unique per org INCLUDING trashed rows (the DB unique index has no deleted_at). */
   findByTin(organizationId: bigint, tin: string) {
-    return this.db.company.findFirst({ where: { organization_id: organizationId, tin } });
+    return this.db.company.findFirst({ where: { organization_id: organizationId, tin }, include: { branch: { select: { name: true } } } });
   }
 
   /**

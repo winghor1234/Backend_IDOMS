@@ -1,4 +1,6 @@
 import type { MessageStatus, Prisma } from '@/generated/prisma/client';
+import type { DataScope } from '@/common/access/data-scope';
+import { messageScope } from '@/common/access/scope-where';
 import { BaseRepository } from '@/infra/prisma';
 import { formatDocumentNo, nextDocumentRange } from '@/common/sequence/document-number';
 import { periodKeyOf } from '@/modules/obligations/obligation.rules';
@@ -38,8 +40,8 @@ export class MessageRepository extends BaseRepository {
     });
   }
 
-  findMany(organizationId: bigint, ids: bigint[]) {
-    return this.db.outboundMessage.findMany({ where: { organization_id: organizationId, id: { in: ids } } });
+  findMany(organizationId: bigint, scope: DataScope, ids: bigint[]) {
+    return this.db.outboundMessage.findMany({ where: { organization_id: organizationId, ...messageScope(scope), id: { in: ids } } });
   }
 
   /** `count` new NTF-YYMM-NNNN codes. */
@@ -115,25 +117,25 @@ export class MessageRepository extends BaseRepository {
 
   // ─── Dashboard ─────────────────────────────────────────────────────────────
 
-  groupSince(organizationId: bigint, from: Date) {
+  groupSince(organizationId: bigint, scope: DataScope, from: Date) {
     return this.db.outboundMessage.groupBy({
       by: ['status', 'channel', 'category'],
-      where: { organization_id: organizationId, scheduled_at: { gte: from } },
+      where: { organization_id: organizationId, ...messageScope(scope), scheduled_at: { gte: from } },
       _count: { _all: true },
     });
   }
 
   /** Sent / failed rows of the last days, for the daily bars. */
-  outcomesSince(organizationId: bigint, from: Date) {
+  outcomesSince(organizationId: bigint, scope: DataScope, from: Date) {
     return this.db.outboundMessage.findMany({
-      where: { organization_id: organizationId, status: { in: ['SENT', 'FAILED'] }, updated_at: { gte: from } },
+      where: { organization_id: organizationId, ...messageScope(scope), status: { in: ['SENT', 'FAILED'] }, updated_at: { gte: from } },
       select: { status: true, sent_at: true, updated_at: true },
     });
   }
 
-  upcoming(organizationId: bigint, take: number) {
+  upcoming(organizationId: bigint, scope: DataScope, take: number) {
     return this.db.outboundMessage.findMany({
-      where: { organization_id: organizationId, status: 'SCHEDULED' },
+      where: { organization_id: organizationId, ...messageScope(scope), status: 'SCHEDULED' },
       orderBy: [{ scheduled_at: 'asc' }, { id: 'asc' }],
       take,
       include: messageInclude,

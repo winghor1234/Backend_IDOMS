@@ -1,4 +1,6 @@
 import type { ImportType } from '@/generated/prisma/client';
+import type { DataScope } from '@/common/access/data-scope';
+import { branchScopeService } from '@/modules/branches/branch-scope.service';
 import { paginate, type Paginated } from '@/common/utils/pagination';
 import type { XlsxExport } from '@/common/utils/xlsx';
 import { FIELDS, fieldsOf, IMPORT_TYPES } from '@/modules/imports/import.fields';
@@ -24,16 +26,18 @@ const labelOf = (type: ImportType, key: string) => FIELDS[type].find((f) => f.ke
 
 /** "ປະຫວັດການນຳເຂົ້າ", the dashboard, the error report and the blank templates. */
 export class ImportReportService {
-  async list(organizationId: bigint, q: ListImportsQuery): Promise<Paginated<JobListItem>> {
-    const [jobs, total] = await importRepository.list(organizationId, q, q.limit, q.offset);
+  async list(organizationId: bigint, scope: DataScope, q: ListImportsQuery): Promise<Paginated<JobListItem>> {
+    const by = await branchScopeService.colleagueIds(organizationId, scope);
+    const [jobs, total] = await importRepository.list(organizationId, { ...q, by }, q.limit, q.offset);
     return paginate(await importService.listItems(jobs), total, q);
   }
 
-  async summary(organizationId: bigint, permissions: string[]): Promise<ImportSummary> {
+  async summary(organizationId: bigint, scope: DataScope, permissions: string[]): Promise<ImportSummary> {
+    const by = await branchScopeService.colleagueIds(organizationId, scope);
     const [lasts, month, recent] = await Promise.all([
-      Promise.all(IMPORT_TYPES.map((t) => importRepository.lastOfType(organizationId, t))),
-      importRepository.monthTotals(organizationId, monthStart(new Date())),
-      importRepository.recent(organizationId, RECENT),
+      Promise.all(IMPORT_TYPES.map((t) => importRepository.lastOfType(organizationId, by, t))),
+      importRepository.monthTotals(organizationId, by, monthStart(new Date())),
+      importRepository.recent(organizationId, by, RECENT),
     ]);
     return {
       types: IMPORT_TYPES.map((type, i) => {

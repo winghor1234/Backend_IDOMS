@@ -1,4 +1,6 @@
 import type { MessageChannel, Prisma } from '@/generated/prisma/client';
+import { ALL_BRANCHES, type DataScope } from '@/common/access/data-scope';
+import { messageScope } from '@/common/access/scope-where';
 import { BadRequestError, ConflictError, NotFoundError } from '@/common/errors';
 import { actorNames, type ActorLookup } from '@/common/people/actor-name.repository';
 import { paginate } from '@/common/utils/pagination';
@@ -31,10 +33,16 @@ import { daysUntil } from '@/modules/messaging/reminder.rules';
 const has = (q: string) => ({ contains: q, mode: 'insensitive' as const });
 
 /** The history filters except the tab (the tab counts use this). */
-export function filterWhere(organizationId: bigint, f: Omit<MessageFilters, 'tab'>, now: Date): Prisma.OutboundMessageWhereInput {
+export function filterWhere(
+  organizationId: bigint,
+  scope: DataScope,
+  f: Omit<MessageFilters, 'tab'>,
+  now: Date,
+): Prisma.OutboundMessageWhereInput {
   const range = f.date ? dateRange(f.date, now) : null;
   return {
     organization_id: organizationId,
+    ...messageScope(scope),
     ...(f.category ? { category: f.category } : {}),
     ...(f.channel ? { channel: f.channel } : {}),
     ...(f.obligation_id ? { obligation_id: f.obligation_id } : {}),
@@ -103,8 +111,8 @@ export class MessageService {
     private readonly dispatcher: Pick<MessageDispatcher, 'kick'> = messageDispatcher,
   ) {}
 
-  async list(organizationId: bigint, query: ListMessagesQuery, now: Date = new Date()): Promise<MessageList> {
-    const base = filterWhere(organizationId, query, now);
+  async list(organizationId: bigint, scope: DataScope, query: ListMessagesQuery, now: Date = new Date()): Promise<MessageList> {
+    const base = filterWhere(organizationId, scope, query, now);
     const [[rows, total], byStatus] = await Promise.all([
       this.repo.list({ ...base, ...tabWhere(query.tab) }, query),
       this.repo.countByStatus(base),
@@ -136,10 +144,17 @@ export class MessageService {
   }
 
   /** "ສ້າງການແຈ້ງເຕືອນ": one message per recipient and channel, now or at the set time. */
-  async create(organizationId: bigint, userId: bigint, input: CreateMessageInput, now: Date = new Date()): Promise<{ created: number; scheduled_at: string | null }> {
+  /** `scope` = the sender's branch data scope (a module sending about a record it already checked passes ALL_BRANCHES). */
+  async create(
+    organizationId: bigint,
+    userId: bigint,
+    scope: DataScope,
+    input: CreateMessageInput,
+    now: Date = new Date(),
+  ): Promise<{ created: number; scheduled_at: string | null }> {
     const at = sendTimeOf(input.send_at, now);
     await this.assertChannelsOn(organizationId, input.channels);
-    const targets = await this.recipients.resolve(organizationId, input.audience, input.company_ids);
+    const targets = await this.recipients.resolve(organizationId, scope, input.audience, input.company_ids);
     if (!targets.length) throw new BadRequestError('No recipients match this audience');
     const today = todayUtc(now);
     const drafts: MessageDraft[] = targets.flatMap((t) =>
@@ -197,8 +212,8 @@ export class MessageService {
   }
 
   /** "ສົ່ງໃໝ່" (one or many failed messages): back to the queue with three fresh tries. */
-  async retry(organizationId: bigint, userId: bigint, ids: bigint[]): Promise<{ queued: number }> {
-    const rows = await this.repo.findMany(organizationId, ids);
+  async retry(organizationId: bigint, userId: bigint, scope: DataScope, ids: bigint[]): Promise<{ queued: number }> {
+    const rows = await this.repo.findMany(organizationId, scope, ids);
     let queued = 0;
     for (const m of rows) {
       if (addressProblem(m.channel, m.address)) continue; // needs "ແກ້ຜູ້ຮັບ" first
@@ -227,7 +242,7 @@ export class MessageService {
     if (input.save_to_company && m.company_id) {
       await this.people.saveAddress(organizationId, m.company_id, m.channel === 'SMS' ? 'phone' : 'email', input.address.trim());
     }
-    await this.retry(organizationId, userId, [m.id]);
+    await this.retry(organizationId, userId, ALL_BRANCHES, [m.id]); // the route guard already checked the branch
     return this.get(organizationId, id);
   }
 

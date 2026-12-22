@@ -1,4 +1,6 @@
 import type { ReportExport } from '@/generated/prisma/client';
+import type { DataScope } from '@/common/access/data-scope';
+import { type BranchScopeService, branchScopeService } from '@/modules/branches/branch-scope.service';
 import { ConflictError, NotFoundError } from '@/common/errors';
 import { actorNames } from '@/common/people/actor-name.repository';
 import { isoDate, todayUtc } from '@/common/utils/date-only';
@@ -58,11 +60,13 @@ export class ReportService {
   constructor(
     private readonly repo: ReportRepository = reportRepository,
     private readonly audits: Pick<AuditReportService, 'verdicts'> = auditReportService,
+    private readonly branches: Pick<BranchScopeService, 'colleagueIds'> = branchScopeService,
   ) {}
 
-  async data(organizationId: bigint, f: ReportFilters): Promise<ReportData> {
+  /** `scope` = the reader's branch data scope: only that branch's businesses are reported. */
+  async data(organizationId: bigint, scope: DataScope, f: ReportFilters): Promise<ReportData> {
     const range = rangeOf(f.year, f.quarter);
-    const registered = await this.repo.projects(organizationId, f);
+    const registered = await this.repo.projects(organizationId, scope, f);
     const verdicts = await this.audits.verdicts(organizationId, f.year, registered.map((p) => p.id));
     const auditOf = (p: ProjectRow) => verdicts.get(p.id.toString());
     const projects = f.compliance ? registered.filter((p) => complianceOf(auditOf(p)).compliance === f.compliance) : registered;
@@ -117,7 +121,7 @@ export class ReportService {
   }
 
   /** "ສ້າງໄຟລ໌": an Excel file is built and kept; a PDF is printed by the browser, only noted here. */
-  async createExport(organizationId: bigint, userId: bigint, input: CreateExportInput): Promise<ExportItem> {
+  async createExport(organizationId: bigint, userId: bigint, scope: DataScope, input: CreateExportInput): Promise<ExportItem> {
     const fileName = fileNameOf(input);
     const base = {
       organization_id: organizationId,
@@ -130,7 +134,7 @@ export class ReportService {
     };
     let saved: ExportRow;
     try {
-      const { rows } = await this.data(organizationId, input.filters);
+      const { rows } = await this.data(organizationId, scope, input.filters);
       const content =
         input.format === 'XLSX'
           ? new Uint8Array(await buildWorkbook(reportSheet(input.kind, rows, { fileName, filterLabel: input.filter_label, summary: input.summary })))
@@ -142,8 +146,9 @@ export class ReportService {
     return (await this.items([saved]))[0] as ExportItem;
   }
 
-  async listExports(organizationId: bigint, q: ListExportsQuery): Promise<Paginated<ExportItem>> {
-    const { items, total } = await this.repo.listExports(organizationId, q);
+  async listExports(organizationId: bigint, scope: DataScope, q: ListExportsQuery): Promise<Paginated<ExportItem>> {
+    const by = await this.branches.colleagueIds(organizationId, scope);
+    const { items, total } = await this.repo.listExports(organizationId, by, q);
     return paginate(await this.items(items), total, q);
   }
 

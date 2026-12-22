@@ -260,8 +260,12 @@ export class ApprovalService {
     return { request_id: r.id, status: r.status, comment: closing?.comment ?? null };
   }
 
-  async list(organizationId: bigint, query: ListApprovalsQuery): Promise<Paginated<ApprovalRequestView>> {
-    const [rows, total] = await this.repo.list(organizationId, query);
+  async list(
+    organizationId: bigint,
+    scope: Prisma.ApprovalRequestWhereInput,
+    query: ListApprovalsQuery,
+  ): Promise<Paginated<ApprovalRequestView>> {
+    const [rows, total] = await this.repo.list(organizationId, scope, query);
     return paginate(await this.views(organizationId, rows), total, query);
   }
 
@@ -271,8 +275,8 @@ export class ApprovalService {
     return this.repo.countPending(organizationId, type);
   }
 
-  async pending(organizationId: bigint): Promise<ApprovalRequestView[]> {
-    return this.views(organizationId, await this.repo.pending(organizationId));
+  async pending(organizationId: bigint, scope: Prisma.ApprovalRequestWhereInput = {}): Promise<ApprovalRequestView[]> {
+    return this.views(organizationId, await this.repo.pending(organizationId, scope));
   }
 
   async load(organizationId: bigint, id: bigint): Promise<RequestWithSteps> {

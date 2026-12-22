@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { broadcastWrites } from '@/common/realtime/data-changed';
 import { asyncHandler } from '@/common/utils/asyncHandler';
 import { authGuard, requirePermission, validate } from '@/common/middleware';
+import { scopedById } from '@/modules/branches/branch-scope.middleware';
 import { messagingController as c } from '@/modules/messaging/messaging.controller';
 import {
   channelSettingsSchema,
@@ -29,6 +30,7 @@ import {
  */
 export const messagingRoutes = Router();
 messagingRoutes.use(broadcastWrites('messaging'));
+messagingRoutes.use('/messages/:id', ...scopedById('message'));
 
 const read = [authGuard, requirePermission('messaging.read')];
 const send = [authGuard, requirePermission('messaging.send')];

@@ -1,4 +1,6 @@
 import type { ObligationStatus, Prisma, Sector } from '@/generated/prisma/client';
+import type { DataScope } from '@/common/access/data-scope';
+import { obligationScope } from '@/common/access/scope-where';
 import { BaseRepository } from '@/infra/prisma';
 import { orderByOf, type SortOrder } from '@/common/utils/sorting';
 import type { OBLIGATION_SORT_FIELDS } from './obligation.schema';
@@ -65,6 +67,8 @@ export type ObligationDetailRow = Prisma.ObligationGetPayload<{ include: typeof 
 
 /** Which obligations a list / summary / export covers. */
 export interface ObligationWhere {
+  /** Branch data scope (`common/access/data-scope.ts`). */
+  scope: DataScope;
   q?: string;
   statuses?: readonly ObligationStatus[];
   project_id?: bigint;
@@ -112,9 +116,10 @@ export class ObligationRepository extends BaseRepository {
         ? { project: { ...(f.province ? { province: f.province } : {}), ...(f.sector ? { sector: f.sector } : {}) } }
         : {}),
       ...(due ? { due_date: due } : {}),
-      ...(f.overdueBefore
-        ? { AND: [{ due_date: { lt: f.overdueBefore } }, { status: { in: [...(f.openStatuses ?? [])] } }] }
-        : {}),
+      AND: [
+        obligationScope(f.scope),
+        ...(f.overdueBefore ? [{ due_date: { lt: f.overdueBefore } }, { status: { in: [...(f.openStatuses ?? [])] } }] : []),
+      ],
       ...(f.q
         ? {
             OR: [
@@ -153,9 +158,9 @@ export class ObligationRepository extends BaseRepository {
   }
 
   /** What every open obligation of the organization still owes. */
-  async balanceOf(organizationId: bigint, statuses: readonly ObligationStatus[]): Promise<bigint> {
+  async balanceOf(organizationId: bigint, scope: DataScope, statuses: readonly ObligationStatus[]): Promise<bigint> {
     const r = await this.db.obligation.aggregate({
-      where: { organization_id: organizationId, ...this.notDeleted, status: { in: [...statuses] } },
+      where: { organization_id: organizationId, ...this.notDeleted, ...obligationScope(scope), status: { in: [...statuses] } },
       _sum: { balance: true },
     });
     return r._sum.balance ?? 0n;
@@ -319,8 +324,8 @@ export class ObligationRepository extends BaseRepository {
   }
 
   /** Count + balance per status, and the overdue slice — the dashboard figures. */
-  async stats(organizationId: bigint, overdueBefore: Date, openStatuses: readonly ObligationStatus[]) {
-    const base = { organization_id: organizationId, ...this.notDeleted };
+  async stats(organizationId: bigint, scope: DataScope, overdueBefore: Date, openStatuses: readonly ObligationStatus[]) {
+    const base = { organization_id: organizationId, ...this.notDeleted, ...obligationScope(scope) };
     const [byStatus, overdue] = await Promise.all([
       this.db.obligation.groupBy({ by: ['status'], where: base, _count: { _all: true }, _sum: { balance: true } }),
       this.db.obligation.aggregate({

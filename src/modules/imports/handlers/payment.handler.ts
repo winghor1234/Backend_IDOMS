@@ -12,7 +12,7 @@ import {
   type RowError,
   sameTin,
 } from '@/modules/imports/import.rules';
-import { bad, type Checked, type Data, dataOf, type ImportHandler, markRepeats } from '@/modules/imports/handlers/handler';
+import { bad, type Checked, type Data, dataOf, type ImportHandler, markRepeats, otherBranch } from '@/modules/imports/handlers/handler';
 import { PAYABLE } from '@/modules/obligations/obligation.rules';
 import { BANK_CODES } from '@/modules/payments/payment.schema';
 import { paymentService } from '@/modules/payments/payment.service';
@@ -57,7 +57,7 @@ function recordedCard(p: Recorded, data: Data<Key>): MatchCard {
 }
 
 export const paymentHandler: ImportHandler<PaymentValue> = {
-  async check(organizationId, raw) {
+  async check(organizationId, raw, scope) {
     const rows = raw.map((r) => ({ row_no: r.row_no, data: dataOf<Key>(r.data) }));
     const codes = [...new Set(rows.map((r) => r.data.obligation_code).filter(Boolean))];
     const refs = [...new Set(rows.map((r) => r.data.reference).filter(Boolean))];
@@ -92,7 +92,9 @@ export const paymentHandler: ImportHandler<PaymentValue> = {
 
       const o = data.obligation_code ? byCode.get(data.obligation_code) : undefined;
       if (data.obligation_code && !o) errors.push({ field: 'obligation_code', code: 'NO_OBLIGATION' });
-      if (o) {
+      const elsewhere = o ? otherBranch(scope, 'obligation_code', o.project.company) : null;
+      if (elsewhere) errors.push(elsewhere);
+      else if (o) {
         const tin = o.project.company.tin;
         if (data.tin && !sameTin(data.tin, tin)) errors.push({ field: 'tin', code: 'TIN_MISMATCH', hint: tin });
         if (!PAYABLE.includes(o.status)) {

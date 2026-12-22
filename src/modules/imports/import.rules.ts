@@ -38,6 +38,7 @@ export const ERROR_CODES = [
   'PERIOD_MISMATCH',
   'DUE_BEFORE_START',
   'NO_AMOUNT',
+  'OTHER_BRANCH',
 ] as const;
 export type ImportErrorCode = (typeof ERROR_CODES)[number];
 

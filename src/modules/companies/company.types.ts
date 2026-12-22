@@ -52,4 +52,6 @@ export interface DuplicateHit extends CompanyView {
   /** Why it matched: same TIN (blocks creating a new company) or a similar name (warning only). */
   match: 'TIN' | 'NAME';
   projects: CompanyProjectSummary[];
+  /** Registered under another branch: shown without details and cannot be linked (data scope). */
+  other_branch: boolean;
 }

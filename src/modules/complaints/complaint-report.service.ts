@@ -1,4 +1,6 @@
 import { actorNames } from '@/common/people/actor-name.repository';
+import type { DataScope } from '@/common/access/data-scope';
+import { peopleSeeing } from '@/common/access/scope-where';
 import { type StaffRepository, staffRepository } from '@/common/people/staff.repository';
 import { isoDate, todayUtc } from '@/common/utils/date-only';
 import type { XlsxExport } from '@/common/utils/xlsx';
@@ -33,9 +35,9 @@ export class ComplaintReportService {
     private readonly staff: Pick<StaffRepository, 'withPermission'> = staffRepository,
   ) {}
 
-  async summary(organizationId: bigint): Promise<ComplaintSummary> {
+  async summary(organizationId: bigint, scope: DataScope): Promise<ComplaintSummary> {
     const today = todayUtc();
-    const [rows, officers] = await Promise.all([this.repo.all(organizationId), this.officers(organizationId)]);
+    const [rows, officers] = await Promise.all([this.repo.all(organizationId, scope), this.officers(organizationId, scope)]);
     const who = await actorNames.lookup(rows.map((r) => r.officer_id));
     const items = rows.map((r) => toListItem(r, who, today));
     const open = items.filter((i) => i.open);
@@ -55,12 +57,12 @@ export class ComplaintReportService {
   }
 
   /** "ລາຍງານການແກ້ໄຂ": complaints received in the period, plus the last 6 months' flow. */
-  async report(organizationId: bigint, q: ReportQuery): Promise<ComplaintReport> {
+  async report(organizationId: bigint, scope: DataScope, q: ReportQuery): Promise<ComplaintReport> {
     const today = todayUtc();
     const { from, to } = periodRange(q.period, today);
     const months = lastMonths(to, MONTHS);
     const monthStart = new Date(`${months[0]}-01T00:00:00.000Z`);
-    const rows = await this.repo.forReport(organizationId, monthStart < from ? monthStart : from, to, q.category);
+    const rows = await this.repo.forReport(organizationId, scope, monthStart < from ? monthStart : from, to, q.category);
     const inPeriod = rows.filter((r) => r.received_date >= from && r.received_date <= to);
     const done = inPeriod.filter((r) => r.decided_at);
     const categories = q.category ? [q.category] : COMPLAINT_CATEGORIES;
@@ -81,8 +83,8 @@ export class ComplaintReportService {
     };
   }
 
-  async reportXlsx(organizationId: bigint, q: ReportQuery): Promise<XlsxExport> {
-    const r = await this.report(organizationId, q);
+  async reportXlsx(organizationId: bigint, scope: DataScope, q: ReportQuery): Promise<XlsxExport> {
+    const r = await this.report(organizationId, scope, q);
     const pct = (v: number | null) => (v === null ? '' : `${v}%`);
     return {
       filename: `complaint-report-${r.from}-${r.to}.xlsx`,
@@ -101,14 +103,17 @@ export class ComplaintReportService {
     };
   }
 
-  async options(organizationId: bigint, q?: string): Promise<ComplaintOptions> {
-    const [officers, projects] = await Promise.all([this.officers(organizationId), this.repo.projectOptions(organizationId, q)]);
+  async options(organizationId: bigint, scope: DataScope, q?: string): Promise<ComplaintOptions> {
+    const [officers, projects] = await Promise.all([this.officers(organizationId, scope), this.repo.projectOptions(organizationId, scope, q)]);
     return { officers, businesses: projects.map(toBusiness) };
   }
 
   /** Everyone who may investigate, with their open complaints — busiest first. */
-  private async officers(organizationId: bigint): Promise<OfficerLoad[]> {
-    const [ids, groups] = await Promise.all([this.staff.withPermission(organizationId, WORK), this.repo.openPerOfficer(organizationId)]);
+  private async officers(organizationId: bigint, scope: DataScope): Promise<OfficerLoad[]> {
+    const [ids, groups] = await Promise.all([
+      this.staff.withPermission(organizationId, WORK, peopleSeeing(scope)),
+      this.repo.openPerOfficer(organizationId, scope),
+    ]);
     const who = await actorNames.lookup(ids);
     const open = new Map(groups.map((g) => [String(g.officer_id), g._count._all]));
     return ids

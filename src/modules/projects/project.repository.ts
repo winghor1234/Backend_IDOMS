@@ -1,4 +1,6 @@
 import type { Prisma, ProjectStatus } from '@/generated/prisma/client';
+import type { DataScope } from '@/common/access/data-scope';
+import { projectScope } from '@/common/access/scope-where';
 import { AUDIT_ENTITY } from '@/common/audit';
 import { BaseRepository } from '@/infra/prisma';
 import { orderByOf, type SortOrder } from '@/common/utils/sorting';
@@ -34,6 +36,8 @@ const SORT_COLUMNS: Record<ProjectSortField, (o: SortOrder) => Prisma.ProjectOrd
 };
 
 export interface ProjectListFilter {
+  /** Branch data scope (`common/access/data-scope.ts`). */
+  scope: DataScope;
   q?: string;
   status?: ProjectStatus[];
   sector?: Prisma.ProjectWhereInput['sector'];
@@ -57,6 +61,7 @@ export class ProjectRepository extends BaseRepository {
     const where: Prisma.ProjectWhereInput = {
       organization_id: organizationId,
       ...this.notDeleted,
+      ...projectScope(f.scope),
       AND: [
         ...(f.ids ? [{ id: { in: f.ids } }] : []),
         ...(f.idIn ? [{ id: { in: f.idIn } }] : []),
@@ -93,9 +98,19 @@ export class ProjectRepository extends BaseRepository {
     ]);
   }
 
+  /** Ids of the projects in the scope (null = every project). */
+  async idsIn(organizationId: bigint, scope: DataScope): Promise<Set<string> | null> {
+    if (scope.all) return null;
+    const rows = await this.db.project.findMany({
+      where: { organization_id: organizationId, ...this.notDeleted, ...projectScope(scope) },
+      select: { id: true },
+    });
+    return new Set(rows.map((r) => r.id.toString()));
+  }
+
   /** Tab counts of the list: by status, plus business licenses expiring before the date. */
-  async summary(organizationId: bigint, expiresBefore: Date) {
-    const base = { organization_id: organizationId, ...this.notDeleted };
+  async summary(organizationId: bigint, scope: DataScope, expiresBefore: Date) {
+    const base = { organization_id: organizationId, ...this.notDeleted, ...projectScope(scope) };
     const [byStatus, expiring] = await Promise.all([
       this.db.project.groupBy({ by: ['status'], where: base, _count: { _all: true } }),
       this.db.project.count({

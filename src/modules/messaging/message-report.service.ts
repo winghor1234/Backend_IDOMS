@@ -1,4 +1,6 @@
 import type { XlsxExport } from '@/common/utils/xlsx';
+import type { DataScope } from '@/common/access/data-scope';
+import { messageScope } from '@/common/access/scope-where';
 import { actorNames } from '@/common/people/actor-name.repository';
 import { isoDate } from '@/common/utils/date-only';
 import { type MessageRepository, messageRepository } from '@/modules/messaging/message.repository';
@@ -25,15 +27,15 @@ const CATEGORY_LO: Record<string, string> = { OBLIGATION: 'ເຕືອນພັ
 export class MessageReportService {
   constructor(private readonly repo: MessageRepository = messageRepository) {}
 
-  async summary(organizationId: bigint, now: Date = new Date()): Promise<MessagingSummary> {
+  async summary(organizationId: bigint, scope: DataScope, now: Date = new Date()): Promise<MessagingSummary> {
     const today = laoDayStart(now);
     const since30 = new Date(today.getTime() - 29 * DAY_MS);
     const since7 = new Date(today.getTime() - 6 * DAY_MS);
     const [groups, current, outcomes, upcoming] = await Promise.all([
-      this.repo.groupSince(organizationId, since30),
-      this.repo.countByStatus({ organization_id: organizationId }),
-      this.repo.outcomesSince(organizationId, since7),
-      this.repo.upcoming(organizationId, UPCOMING),
+      this.repo.groupSince(organizationId, scope, since30),
+      this.repo.countByStatus({ organization_id: organizationId, ...messageScope(scope) }),
+      this.repo.outcomesSince(organizationId, scope, since7),
+      this.repo.upcoming(organizationId, scope, UPCOMING),
     ]);
     const sum = (pick: (g: (typeof groups)[number]) => boolean) =>
       groups.filter(pick).reduce((n, g) => n + g._count._all, 0);
@@ -68,9 +70,9 @@ export class MessageReportService {
     };
   }
 
-  async exportXlsx(organizationId: bigint, f: MessageFilters, now: Date = new Date()): Promise<XlsxExport> {
+  async exportXlsx(organizationId: bigint, scope: DataScope, f: MessageFilters, now: Date = new Date()): Promise<XlsxExport> {
     const [rows] = await this.repo.list(
-      { ...filterWhere(organizationId, f, now), ...tabWhere(f.tab) },
+      { ...filterWhere(organizationId, scope, f, now), ...tabWhere(f.tab) },
       { limit: EXPORT_LIMIT, offset: 0 },
     );
     const at = (d: Date | null) => (d ? `${laoDate(d)} ${laoTimeOf(d)}` : null);

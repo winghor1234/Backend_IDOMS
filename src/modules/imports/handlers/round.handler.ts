@@ -14,7 +14,7 @@ import {
   type ReportCycle,
   type RowError,
 } from '@/modules/imports/import.rules';
-import { bad, type Checked, type Data, dataOf, type ImportHandler, markRepeats } from '@/modules/imports/handlers/handler';
+import { bad, type Checked, type Data, dataOf, type ImportHandler, markRepeats, otherBranch } from '@/modules/imports/handlers/handler';
 import { cycleAmount } from '@/modules/obligations/obligation.rules';
 import { obligationService } from '@/modules/obligations/obligation.service';
 
@@ -64,7 +64,7 @@ function periodErrors(data: Data<Key>, cycle: ReportCycle, year: number, frequen
 }
 
 export const roundHandler: ImportHandler<RoundValue> = {
-  async check(organizationId, raw) {
+  async check(organizationId, raw, scope) {
     const rows = raw.map((r) => ({ row_no: r.row_no, data: dataOf<Key>(r.data) }));
     const companies = await importLookupRepository.companiesByTin(
       organizationId,
@@ -85,8 +85,11 @@ export const roundHandler: ImportHandler<RoundValue> = {
       if (data.cycle && !cycle) errors.push({ field: 'cycle', code: 'BAD_CYCLE' });
       const due = data.due ? parseDay(data.due) : null;
       if (data.due && !due) errors.push({ field: 'due', code: 'BAD_DATE' });
-      const company = data.tin ? byTin.get(data.tin) : undefined;
-      if (data.tin && !company) errors.push({ field: 'tin', code: 'NO_COMPANY' });
+      const found = data.tin ? byTin.get(data.tin) : undefined;
+      if (data.tin && !found) errors.push({ field: 'tin', code: 'NO_COMPANY' });
+      const elsewhere = found ? otherBranch(scope, 'tin', found) : null;
+      if (elsewhere) errors.push(elsewhere);
+      const company = elsewhere ? undefined : found;
       const picked = company ? projectOf(company, data.project_code) : null;
       if (picked && isError(picked)) errors.push(picked);
       const project = picked && !isError(picked) ? picked : null;

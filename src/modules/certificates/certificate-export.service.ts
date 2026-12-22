@@ -1,4 +1,5 @@
 import type { XlsxExport } from '@/common/utils/xlsx';
+import type { DataScope } from '@/common/access/data-scope';
 import { isoDate } from '@/common/utils/date-only';
 import { type CertificateRepository, certificateRepository } from '@/modules/certificates/certificate.repository';
 import { CERTIFICATE_STATUS_LO } from '@/modules/certificates/certificate.rules';
@@ -12,12 +13,12 @@ const all = { limit: EXPORT_LIMIT, offset: 0 };
 export class CertificateExportService {
   constructor(private readonly repo: CertificateRepository = certificateRepository) {}
 
-  exportXlsx(organizationId: bigint, query: ExportCertificatesQuery): Promise<XlsxExport> {
-    return query.tab === 'ready' ? this.ready(organizationId, query.q) : this.issued(organizationId, query.q);
+  exportXlsx(organizationId: bigint, scope: DataScope, query: ExportCertificatesQuery): Promise<XlsxExport> {
+    return query.tab === 'ready' ? this.ready(organizationId, scope, query.q) : this.issued(organizationId, scope, query.q);
   }
 
-  private async ready(organizationId: bigint, q?: string): Promise<XlsxExport> {
-    const [rows] = await this.repo.ready(organizationId, q, all);
+  private async ready(organizationId: bigint, scope: DataScope, q?: string): Promise<XlsxExport> {
+    const [rows] = await this.repo.ready(organizationId, scope, q, all);
     return {
       filename: `certificates-ready-${isoDate(new Date())}.xlsx`,
       sheets: [
@@ -39,8 +40,8 @@ export class CertificateExportService {
     };
   }
 
-  private async issued(organizationId: bigint, q?: string): Promise<XlsxExport> {
-    const list = await certificateService.list(organizationId, { q, sort: 'created_at', order: 'desc', ...all });
+  private async issued(organizationId: bigint, scope: DataScope, q?: string): Promise<XlsxExport> {
+    const list = await certificateService.list(organizationId, scope, { q, sort: 'created_at', order: 'desc', ...all });
     return {
       filename: `certificates-${isoDate(new Date())}.xlsx`,
       sheets: [

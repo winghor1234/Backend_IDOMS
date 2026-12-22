@@ -11,6 +11,8 @@ const companySelect = {
   district: true,
   province_id: true,
   district_id: true,
+  branch_id: true,
+  branch: { select: { name: true } },
   projects: {
     where: { deleted_at: null },
     select: { id: true, code: true, name: true, status: true, sector: true },
@@ -24,7 +26,7 @@ const obligationSelect = {
   code: true,
   status: true,
   balance: true,
-  project: { select: { company: { select: { tin: true } } } },
+  project: { select: { company: { select: { tin: true, branch_id: true, branch: { select: { name: true } } } } } },
 } satisfies Prisma.ObligationSelect;
 export type ObligationHit = Prisma.ObligationGetPayload<{ select: typeof obligationSelect }>;
 

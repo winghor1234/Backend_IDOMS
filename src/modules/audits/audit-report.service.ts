@@ -1,4 +1,6 @@
 import { actorNames } from '@/common/people/actor-name.repository';
+import type { DataScope } from '@/common/access/data-scope';
+import { peopleSeeing } from '@/common/access/scope-where';
 import { type StaffRepository, staffRepository } from '@/common/people/staff.repository';
 import { isoDate } from '@/common/utils/date-only';
 import type { XlsxExport } from '@/common/utils/xlsx';
@@ -21,10 +23,10 @@ export class AuditReportService {
     private readonly staff: Pick<StaffRepository, 'withPermission'> = staffRepository,
   ) {}
 
-  async summary(organizationId: bigint, year: number): Promise<AuditSummary> {
+  async summary(organizationId: bigint, scope: DataScope, year: number): Promise<AuditSummary> {
     const [audits, open, thresholds] = await Promise.all([
-      this.repo.ofYear(organizationId, year),
-      this.repo.openFindings(organizationId),
+      this.repo.ofYear(organizationId, scope, year),
+      this.repo.openFindings(organizationId, scope),
       this.criteria.thresholds(organizationId),
     ]);
     const who = await actorNames.lookup([...audits.map((a) => a.lead_id), ...open.map((f) => f.resolved_by)]);
@@ -54,9 +56,9 @@ export class AuditReportService {
   }
 
   /** Scores of the last 3 years per business; the latest audit decides the result chip. */
-  async history(organizationId: bigint, q: HistoryQuery): Promise<AuditHistory> {
+  async history(organizationId: bigint, scope: DataScope, q: HistoryQuery): Promise<AuditHistory> {
     const years = Array.from({ length: HISTORY_YEARS }, (_, i) => q.year - HISTORY_YEARS + 1 + i);
-    const audits = await this.repo.ofYears(organizationId, years, q.q);
+    const audits = await this.repo.ofYears(organizationId, scope, years, q.q);
     const rows = new Map<string, HistoryRow>();
     for (const a of audits) {
       const key = a.project.id.toString();
@@ -86,8 +88,8 @@ export class AuditReportService {
     };
   }
 
-  async historyXlsx(organizationId: bigint, q: HistoryQuery): Promise<XlsxExport> {
-    const h = await this.history(organizationId, q);
+  async historyXlsx(organizationId: bigint, scope: DataScope, q: HistoryQuery): Promise<XlsxExport> {
+    const h = await this.history(organizationId, scope, q);
     return {
       filename: `audit-history-${q.year}-${isoDate(new Date())}.xlsx`,
       sheets: [
@@ -100,8 +102,11 @@ export class AuditReportService {
     };
   }
 
-  async options(organizationId: bigint, q?: string): Promise<AuditOptions> {
-    const [ids, projects] = await Promise.all([this.staff.withPermission(organizationId, AUDITOR_CODE), this.repo.projectOptions(organizationId, q)]);
+  async options(organizationId: bigint, scope: DataScope, q?: string): Promise<AuditOptions> {
+    const [ids, projects] = await Promise.all([
+      this.staff.withPermission(organizationId, AUDITOR_CODE, peopleSeeing(scope)),
+      this.repo.projectOptions(organizationId, scope, q),
+    ]);
     const who = await actorNames.lookup(ids);
     return {
       auditors: ids

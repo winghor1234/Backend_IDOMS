@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { inBranch, scopedById } from '@/modules/branches/branch-scope.middleware';
 import { broadcastWrites } from '@/common/realtime/data-changed';
 import { asyncHandler } from '@/common/utils/asyncHandler';
 import { authGuard, requirePermission, validate } from '@/common/middleware';
@@ -21,6 +22,9 @@ extensionsRoutes.use(broadcastWrites('obligations'));
 const read = [authGuard, requirePermission('obligations.read')];
 const manage = [authGuard, requirePermission('obligations.manage')];
 
+// Branch data scope: a request of another branch is 404 on every `/:id…` route.
+extensionsRoutes.use('/:id', ...scopedById('objection'));
+
 extensionsRoutes.get('/', ...read, validate({ query: listExtensionsQuery }), asyncHandler(extensionsController.list));
 // Literal paths BEFORE `/:id`.
 extensionsRoutes.get('/options', ...read, validate({ query: extensionOptionsQuery }), asyncHandler(extensionsController.options));
@@ -30,6 +34,12 @@ extensionsRoutes.get(
   validate({ query: listExtensionsQuery.omit({ limit: true, offset: true }) }),
   asyncHandler(extensionsController.exportXlsx),
 );
-extensionsRoutes.post('/', ...manage, validate({ body: extensionSchema }), asyncHandler(extensionsController.create));
+extensionsRoutes.post(
+  '/',
+  ...manage,
+  validate({ body: extensionSchema }),
+  inBranch('obligation', (req) => req.body.obligation_id),
+  asyncHandler(extensionsController.create),
+);
 extensionsRoutes.get('/:id', ...read, validate({ params: extensionIdParam }), asyncHandler(extensionsController.get));
 extensionsRoutes.post('/:id/submit', ...manage, validate({ params: extensionIdParam }), asyncHandler(extensionsController.submit));

@@ -13,7 +13,7 @@ import {
   type RowError,
   TIN_RE,
 } from '@/modules/imports/import.rules';
-import { bad, type Checked, type CommitContext, type Data, dataOf, type ImportHandler, markRepeats } from '@/modules/imports/handlers/handler';
+import { bad, type Checked, type CommitContext, type Data, dataOf, type ImportHandler, markRepeats, otherBranch } from '@/modules/imports/handlers/handler';
 import { projectService } from '@/modules/projects/project.service';
 
 /** ຂໍ້ມູນທຸລະກິດ: a new company + its DRAFT registration (sections 2–6 are completed in the system). */
@@ -59,7 +59,7 @@ function matchOf(c: CompanyHit, v: CompanyValue, district: string): MatchCard {
 }
 
 export const companyHandler: ImportHandler<CompanyValue> = {
-  async check(organizationId, raw) {
+  async check(organizationId, raw, scope) {
     const rows = raw.map((r) => ({ row_no: r.row_no, data: dataOf<Key>(r.data) }));
     const tins = rows.map((r) => r.data.tin).filter((t) => TIN_RE.test(t));
     const [areas, companies] = await Promise.all([
@@ -80,10 +80,12 @@ export const companyHandler: ImportHandler<CompanyValue> = {
       if (province && data.district && !district) errors.push({ field: 'district', code: 'NO_DISTRICT' });
       if (!phoneOk(data.phone)) errors.push({ field: 'phone', code: 'BAD_PHONE' });
       if (!emailOk(data.email)) errors.push({ field: 'email', code: 'BAD_EMAIL' });
+      const existing = byTin.get(data.tin);
+      const elsewhere = existing ? otherBranch(scope, 'tin', existing) : null;
+      if (elsewhere) errors.push(elsewhere);
       if (errors.length || !sector || !province || !district) return bad(errors);
 
       const value: CompanyValue = { ...pick(data), sector, province_id: province.id, district_id: district.id };
-      const existing = byTin.get(data.tin);
       return {
         errors,
         value,

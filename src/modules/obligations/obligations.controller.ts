@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { dataScopeOf } from '@/modules/branches/branch-scope.middleware';
 import { orgOf, userOf, queryOf } from '@/common/http/auth-context';
 import { permissionCodesOf } from '@/access';
 import { idOf } from '@/common/http/params';
@@ -19,17 +20,17 @@ const actorOf = async (req: Request) => ({ id: userOf(req), permissions: await p
 export const obligationsController = {
   /** GET /obligations */
   async list(req: Request, res: Response): Promise<void> {
-    res.json(await obligationService.list(orgOf(req), queryOf<ListObligationsQuery>(req)));
+    res.json(await obligationService.list(orgOf(req), await dataScopeOf(req), queryOf<ListObligationsQuery>(req)));
   },
 
   /** GET /obligations/summary — stage-tab counts and the found total for the list's filters. */
   async summary(req: Request, res: Response): Promise<void> {
-    res.json(await obligationService.summary(orgOf(req), queryOf<ObligationFilters>(req)));
+    res.json(await obligationService.summary(orgOf(req), await dataScopeOf(req), queryOf<ObligationFilters>(req)));
   },
 
   /** GET /obligations/export.xlsx */
   async exportXlsx(req: Request, res: Response): Promise<void> {
-    await sendXlsx(res, await obligationService.exportXlsx(orgOf(req), queryOf<ExportObligationsQuery>(req)));
+    await sendXlsx(res, await obligationService.exportXlsx(orgOf(req), await dataScopeOf(req), queryOf<ExportObligationsQuery>(req)));
   },
 
   /** POST /obligations/:id/withdraw — take a request under review back to draft (reason required). */
@@ -49,7 +50,7 @@ export const obligationsController = {
 
   /** GET /obligations/stats — dashboard figures. */
   async stats(req: Request, res: Response): Promise<void> {
-    res.json(await obligationService.stats(orgOf(req)));
+    res.json(await obligationService.stats(orgOf(req), await dataScopeOf(req)));
   },
 
   /** GET /obligations/types — the active obligation-type catalogue. */

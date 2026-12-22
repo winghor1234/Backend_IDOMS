@@ -2,6 +2,7 @@ import { broadcastWrites } from '@/common/realtime/data-changed';
 import { Router } from 'express';
 import { asyncHandler } from '@/common/utils/asyncHandler';
 import { authGuard, requireAnyPermission, requirePermission, validate } from '@/common/middleware';
+import { inBranch, scopedById } from '@/modules/branches/branch-scope.middleware';
 import { obligationsController } from '@/modules/obligations/obligations.controller';
 import {
   addDocumentSchema,
@@ -37,10 +38,13 @@ const manage = [authGuard, requirePermission('obligations.manage')];
 const decide = [authGuard, requireAnyPermission('obligations.review', 'obligations.approve', 'approvals.read')];
 const byId = validate({ params: obligationIdParam });
 
+// Branch data scope: an obligation of another branch is 404 on every `/:id…` route.
+obligationsRoutes.use('/:id', ...scopedById('obligation'));
+
 obligationsRoutes.get('/', ...read, validate({ query: listObligationsQuery }), asyncHandler(obligationsController.list));
 // Literal path BEFORE `/:id`.
 obligationsRoutes.get('/types', ...read, asyncHandler(obligationsController.types));
-obligationsRoutes.get('/default-terms', ...read, validate({ query: defaultTermsQuery }), asyncHandler(obligationsController.defaultTerms));
+obligationsRoutes.get('/default-terms', ...read, validate({ query: defaultTermsQuery }), inBranch('project', (req) => req.query.project_id), asyncHandler(obligationsController.defaultTerms));
 obligationsRoutes.get('/stats', ...read, asyncHandler(obligationsController.stats));
 obligationsRoutes.get('/summary', ...read, validate({ query: obligationSummaryQuery }), asyncHandler(obligationsController.summary));
 obligationsRoutes.get(
@@ -49,7 +53,13 @@ obligationsRoutes.get(
   validate({ query: exportObligationsQuery }),
   asyncHandler(obligationsController.exportXlsx),
 );
-obligationsRoutes.post('/', ...manage, validate({ body: createObligationSchema }), asyncHandler(obligationsController.create));
+obligationsRoutes.post(
+  '/',
+  ...manage,
+  validate({ body: createObligationSchema }),
+  inBranch('project', (req) => req.body.project_id),
+  asyncHandler(obligationsController.create),
+);
 obligationsRoutes.get('/:id', ...read, byId, asyncHandler(obligationsController.get));
 obligationsRoutes.patch(
   '/:id',

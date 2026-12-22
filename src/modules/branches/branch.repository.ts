@@ -42,12 +42,26 @@ export class BranchRepository extends BaseRepository {
     });
   }
 
-  options(organizationId: bigint) {
+  options(organizationId: bigint, onlyId?: bigint) {
     return this.db.branch.findMany({
-      where: { organization_id: organizationId, is_active: true },
+      where: { organization_id: organizationId, is_active: true, ...(onlyId ? { id: onlyId } : {}) },
       select: { id: true, code: true, name: true, is_main: true, accepts_intake: true },
       orderBy: [{ is_main: 'desc' }, { name: 'asc' }],
     });
+  }
+
+  /** The member's branch (null = none), for the data scope. */
+  async memberBranch(organizationId: bigint, userId: bigint) {
+    const m = await this.db.organizationMember.findFirst({
+      where: { organization_id: organizationId, user_id: userId },
+      select: { branch: { select: { id: true, is_main: true } } },
+    });
+    return m?.branch ?? null;
+  }
+
+  async mainId(organizationId: bigint): Promise<bigint | null> {
+    const row = await this.db.branch.findFirst({ where: { organization_id: organizationId, is_main: true }, select: { id: true } });
+    return row?.id ?? null;
   }
 
   findInOrg(organizationId: bigint, id: bigint) {

@@ -1,4 +1,5 @@
 import type { XlsxExport } from '@/common/utils/xlsx';
+import type { DataScope } from '@/common/access/data-scope';
 import { isoDate, todayUtc } from '@/common/utils/date-only';
 import { type PaymentRepository, paymentRepository } from '@/modules/payments/payment.repository';
 import { aging, CHANNEL_LO, lastMonths, monthBars, monthRange, PAYMENT_STATUS_LO } from '@/modules/payments/payment.rules';
@@ -15,14 +16,14 @@ const str = (m: { amount: bigint; count: number }) => ({ amount: m.amount.toStri
 export class FinanceReportService {
   constructor(private readonly repo: PaymentRepository = paymentRepository) {}
 
-  async summary(organizationId: bigint): Promise<FinanceSummary> {
+  async summary(organizationId: bigint, scope: DataScope): Promise<FinanceSummary> {
     const today = todayUtc();
     const months = lastMonths(today, CHART_MONTHS);
     const thisMonth = monthRange(months[months.length - 1]!).from;
     const [totals, monthRows, open] = await Promise.all([
-      this.repo.totals(organizationId, thisMonth),
-      this.repo.monthRows(organizationId, monthRange(months[0]!).from),
-      this.repo.openBalances(organizationId),
+      this.repo.totals(organizationId, scope, thisMonth),
+      this.repo.monthRows(organizationId, scope, monthRange(months[0]!).from),
+      this.repo.openBalances(organizationId, scope),
     ]);
     const buckets = aging(open, today);
     return {
@@ -39,9 +40,9 @@ export class FinanceReportService {
     };
   }
 
-  async exportXlsx(organizationId: bigint, query: ExportPaymentsQuery): Promise<XlsxExport> {
+  async exportXlsx(organizationId: bigint, scope: DataScope, query: ExportPaymentsQuery): Promise<XlsxExport> {
     const { sort, order, ...filters } = query;
-    const { rows } = await this.repo.list(organizationId, filters, { sort, order, limit: EXPORT_LIMIT, offset: 0 });
+    const { rows } = await this.repo.list(organizationId, scope, filters, { sort, order, limit: EXPORT_LIMIT, offset: 0 });
     const views = await toPaymentViews(organizationId, rows);
     return {
       filename: `payments-${isoDate(new Date())}.xlsx`,

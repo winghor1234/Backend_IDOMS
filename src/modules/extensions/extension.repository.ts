@@ -1,4 +1,6 @@
 import type { Prisma } from '@/generated/prisma/client';
+import type { DataScope } from '@/common/access/data-scope';
+import { objectionScope, obligationScope } from '@/common/access/scope-where';
 import { BaseRepository } from '@/infra/prisma';
 import { EXTENSION_TYPES, OBJECTABLE } from '@/modules/obligations/obligation.rules';
 import type { ExtensionFilters } from '@/modules/extensions/extension.schema';
@@ -27,9 +29,10 @@ const detailInclude = {
 
 /** `objection` rows of the extension kind (EXTENSION / INSTALLMENT / DEFERRAL). */
 export class ExtensionRepository extends BaseRepository {
-  private where(organizationId: bigint, f: ExtensionFilters, withStatus = true): Prisma.ObjectionWhereInput {
+  private where(organizationId: bigint, scope: DataScope, f: ExtensionFilters, withStatus = true): Prisma.ObjectionWhereInput {
     return {
       organization_id: organizationId,
+      ...objectionScope(scope),
       type: f.type ?? { in: [...EXTENSION_TYPES] },
       ...(withStatus && f.status ? { status: { in: statusesOf(f.status) } } : {}),
       ...(f.q
@@ -44,8 +47,8 @@ export class ExtensionRepository extends BaseRepository {
     };
   }
 
-  list(organizationId: bigint, f: ExtensionFilters, page: { limit: number; offset: number }) {
-    const where = this.where(organizationId, f);
+  list(organizationId: bigint, scope: DataScope, f: ExtensionFilters, page: { limit: number; offset: number }) {
+    const where = this.where(organizationId, scope, f);
     return Promise.all([
       this.db.objection.findMany({ where, include: rowInclude, orderBy: { id: 'desc' }, take: page.limit, skip: page.offset }),
       this.db.objection.count({ where }),
@@ -53,8 +56,8 @@ export class ExtensionRepository extends BaseRepository {
   }
 
   /** Rows per status for the tab counts — the search and type apply, the tab does not. */
-  countByStatus(organizationId: bigint, f: ExtensionFilters) {
-    return this.db.objection.groupBy({ by: ['status'], where: this.where(organizationId, f, false), _count: { _all: true } });
+  countByStatus(organizationId: bigint, scope: DataScope, f: ExtensionFilters) {
+    return this.db.objection.groupBy({ by: ['status'], where: this.where(organizationId, scope, f, false), _count: { _all: true } });
   }
 
   find(organizationId: bigint, id: bigint) {
@@ -65,10 +68,11 @@ export class ExtensionRepository extends BaseRepository {
   }
 
   /** Obligations a request can be filed on: the notice is out and money is owed. */
-  options(organizationId: bigint, q?: string) {
+  options(organizationId: bigint, scope: DataScope, q?: string) {
     return this.db.obligation.findMany({
       where: {
         organization_id: organizationId,
+        ...obligationScope(scope),
         deleted_at: null,
         status: { in: [...OBJECTABLE] },
         balance: { gt: 0n },

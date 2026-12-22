@@ -1,4 +1,6 @@
 import { unlink } from 'node:fs/promises';
+import { ALL_BRANCHES } from '@/common/access/data-scope';
+import { type BranchService, branchService } from '@/modules/branches/branch.service';
 import { type ImportRowAction, type ImportType, Prisma } from '@/generated/prisma/client';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '@/common/errors';
 import { actorNames } from '@/common/people/actor-name.repository';
@@ -38,7 +40,10 @@ export const canRun = (type: ImportType, permissions: readonly string[]): boolea
 
 /** ນຳເຂົ້າ Excel: upload → map columns → check / fix rows → choose for duplicates → commit (the runner). */
 export class ImportService {
-  constructor(private readonly repo = importRepository) {}
+  constructor(
+    private readonly repo = importRepository,
+    private readonly branches: Pick<BranchService, 'scopeOf'> = branchService,
+  ) {}
 
   /** "ອ່ານໄຟລ໌": reads the sheet, keeps the file and stores every non-blank row; columns are matched by name. */
   async upload(organizationId: bigint, userId: bigint, permissions: string[], type: ImportType, file: Express.Multer.File): Promise<JobView> {
@@ -157,9 +162,12 @@ export class ImportService {
     const fields = fieldsOf(job.type);
     const mapping = (job.mapping ?? {}) as Mapping;
     const data = rows.map((r) => rowData(fields, r.cells as string[], mapping, r.fixes as RowData | null));
+    // the rows are checked against the branch of the person who started the job (also in the background run)
+    const scope = job.created_by === null ? ALL_BRANCHES : await this.branches.scopeOf(job.organization_id, job.created_by);
     const checked = await HANDLERS[job.type].check(
       job.organization_id,
       rows.map((r, i) => ({ row_no: r.row_no, data: data[i] ?? {} })),
+      scope,
     );
     return { rows, data, checked };
   }

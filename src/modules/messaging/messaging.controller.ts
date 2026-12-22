@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { dataScopeOf } from '@/modules/branches/branch-scope.middleware';
 import { orgOf, queryOf, userOf } from '@/common/http/auth-context';
 import { idOf } from '@/common/http/params';
 import { sendXlsx } from '@/common/utils/xlsx';
@@ -27,22 +28,22 @@ const id = (req: Request) => idOf(req, 'id');
 export const messagingController = {
   // ─── Messages ──────────────────────────────────────────────────────────────
   async summary(req: Request, res: Response): Promise<void> {
-    res.json(await messageReportService.summary(orgOf(req)));
+    res.json(await messageReportService.summary(orgOf(req), await dataScopeOf(req)));
   },
   async list(req: Request, res: Response): Promise<void> {
-    res.json(await messageService.list(orgOf(req), queryOf<ListMessagesQuery>(req)));
+    res.json(await messageService.list(orgOf(req), await dataScopeOf(req), queryOf<ListMessagesQuery>(req)));
   },
   async exportXlsx(req: Request, res: Response): Promise<void> {
-    await sendXlsx(res, await messageReportService.exportXlsx(orgOf(req), queryOf<MessageFilters>(req)));
+    await sendXlsx(res, await messageReportService.exportXlsx(orgOf(req), await dataScopeOf(req), queryOf<MessageFilters>(req)));
   },
   async recipients(req: Request, res: Response): Promise<void> {
-    res.json(await recipientService.preview(orgOf(req), queryOf<RecipientsQuery>(req)));
+    res.json(await recipientService.preview(orgOf(req), await dataScopeOf(req), queryOf<RecipientsQuery>(req)));
   },
   async get(req: Request, res: Response): Promise<void> {
     res.json(await messageService.get(orgOf(req), id(req)));
   },
   async create(req: Request, res: Response): Promise<void> {
-    res.status(201).json(await messageService.create(orgOf(req), userOf(req), req.body as CreateMessageInput));
+    res.status(201).json(await messageService.create(orgOf(req), userOf(req), await dataScopeOf(req), req.body as CreateMessageInput));
   },
   async edit(req: Request, res: Response): Promise<void> {
     res.json(await messageService.edit(orgOf(req), userOf(req), id(req), req.body as EditMessageInput));
@@ -51,7 +52,7 @@ export const messagingController = {
     res.json(await messageService.cancel(orgOf(req), userOf(req), id(req)));
   },
   async retry(req: Request, res: Response): Promise<void> {
-    res.json(await messageService.retry(orgOf(req), userOf(req), (req.body as { ids: bigint[] }).ids));
+    res.json(await messageService.retry(orgOf(req), userOf(req), await dataScopeOf(req), (req.body as { ids: bigint[] }).ids));
   },
   async fixRecipient(req: Request, res: Response): Promise<void> {
     res.json(await messageService.fixRecipient(orgOf(req), userOf(req), id(req), req.body as FixRecipientInput));

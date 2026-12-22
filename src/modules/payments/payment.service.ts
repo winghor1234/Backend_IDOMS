@@ -1,4 +1,5 @@
 import type { ObligationStatus, PaymentStatus, Prisma } from '@/generated/prisma/client';
+import type { DataScope } from '@/common/access/data-scope';
 import { AuditAction } from '@/generated/prisma/client';
 import { AUDIT_ENTITY, recordAudit } from '@/common/audit';
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '@/common/errors';
@@ -46,9 +47,9 @@ export class PaymentService {
     private readonly approvals: ApprovalService = approvalService,
   ) {}
 
-  async list(organizationId: bigint, query: ListPaymentsQuery): Promise<PaymentList> {
+  async list(organizationId: bigint, scope: DataScope, query: ListPaymentsQuery): Promise<PaymentList> {
     const { sort, order, limit, offset, ...filters } = query;
-    const r = await this.repo.list(organizationId, filters, { sort, order, limit, offset });
+    const r = await this.repo.list(organizationId, scope, filters, { sort, order, limit, offset });
     const counts: PaymentList['counts'] = { all: r.counts.reduce((n, c) => n + c.count, 0) };
     for (const c of r.counts) counts[c.status] = c.count;
     return {
@@ -75,8 +76,8 @@ export class PaymentService {
   }
 
   /** Obligations a payment can be recorded on right now. */
-  async payable(organizationId: bigint, q?: string): Promise<{ items: PayableOption[] }> {
-    const rows = await this.repo.payable(organizationId, q || undefined);
+  async payable(organizationId: bigint, scope: DataScope, q?: string): Promise<{ items: PayableOption[] }> {
+    const rows = await this.repo.payable(organizationId, scope, q || undefined);
     return {
       items: rows.map((o) => ({
         id: o.id,

@@ -3,6 +3,7 @@ import { broadcastWrites } from '@/common/realtime/data-changed';
 import { asyncHandler } from '@/common/utils/asyncHandler';
 import { authGuard, requirePermission, validate } from '@/common/middleware';
 import { approvalsController } from '@/modules/approvals/approvals.controller';
+import { scopedById } from '@/modules/branches/branch-scope.middleware';
 import { approvalIdParam, listApprovalsQuery } from '@/modules/approvals/approval.schema';
 import { commentSchema, historyQuery, previewQuery } from '@/modules/approvals/desk.schema';
 
@@ -16,6 +17,9 @@ approvalsRoutes.use(broadcastWrites('approvals'));
 
 const read = [authGuard, requirePermission('approvals.read')];
 const byId = validate({ params: approvalIdParam });
+
+// Branch data scope: a request on another branch's record is 404 on every `/:id…` route.
+approvalsRoutes.use('/:id', ...scopedById('approval'));
 
 approvalsRoutes.get('/', ...read, validate({ query: listApprovalsQuery }), asyncHandler(approvalsController.list));
 // Literal paths BEFORE `/:id`.

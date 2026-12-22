@@ -1,4 +1,6 @@
 import type { Prisma, ProjectStatus, ReportFormat } from '@/generated/prisma/client';
+import type { DataScope } from '@/common/access/data-scope';
+import { projectScope } from '@/common/access/scope-where';
 import { BaseRepository } from '@/infra/prisma';
 import { CHASE_ACTIONS, REPORTED } from '@/modules/reports/report.rules';
 import type { ReportFilters } from '@/modules/reports/report.schema';
@@ -11,9 +13,10 @@ const REGISTERED: ProjectStatus[] = ['ACTIVE', 'SUSPENDED', 'CLOSED'];
 const dayAfter = (d: Date) => new Date(d.getTime() + 86_400_000);
 
 export class ReportRepository extends BaseRepository {
-  projects(organizationId: bigint, f: ReportFilters) {
+  projects(organizationId: bigint, scope: DataScope, f: ReportFilters) {
     const where: Prisma.ProjectWhereInput = {
       organization_id: organizationId,
+      ...projectScope(scope),
       deleted_at: null,
       status: { in: REGISTERED },
       ...(f.province_id ? { province_id: f.province_id } : {}),
@@ -104,9 +107,11 @@ export class ReportRepository extends BaseRepository {
     return this.db.reportExport.findFirst({ where: { id, organization_id: organizationId } });
   }
 
-  async listExports(organizationId: bigint, q: { q?: string; format?: ReportFormat; limit: number; offset: number }) {
+  /** `by` = only files these people made (a provincial user's branch); undefined = everyone's. */
+  async listExports(organizationId: bigint, by: bigint[] | undefined, q: { q?: string; format?: ReportFormat; limit: number; offset: number }) {
     const where: Prisma.ReportExportWhereInput = {
       organization_id: organizationId,
+      ...(by ? { created_by: { in: by } } : {}),
       ...(q.format ? { format: q.format } : {}),
       ...(q.q ? { file_name: { contains: q.q, mode: 'insensitive' } } : {}),
     };
