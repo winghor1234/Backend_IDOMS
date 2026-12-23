@@ -1,4 +1,5 @@
-import type { PaymentStatus } from '@/generated/prisma/client';
+import type { Frequency, PaymentStatus, ProjectStatus } from '@/generated/prisma/client';
+import { CYCLE_MONTHS } from '@/modules/obligations/obligation.rules';
 
 /* ການເງິນ (design `Fin`) — pure rules behind the overview, the list and the history. */
 
@@ -96,3 +97,50 @@ export const CHANNEL_LO: Record<string, string> = {
   TAXRIS: 'TaxRIS',
   OTHER: 'ອື່ນໆ',
 };
+
+/* ຈ່າຍລ່ວງໜ້າ (design `Fin` record, "ຈຳນວນງວດທີ່ຊຳລະ") */
+
+/** Months a business may pay at once besides "this cycle only" (registration section 5 `plan_months`). */
+export const PREPAY_MONTHS = [6, 12] as const;
+export type PrepayMonths = (typeof PREPAY_MONTHS)[number];
+
+/** What decides whether an obligation can be prepaid ahead: its project's registration schedule. */
+export interface PrepaySchedule {
+  frequency: Frequency;
+  amount: bigint;
+  last_generated_to: Date | null;
+  end_date: Date | null;
+  project: { status: ProjectStatus };
+}
+
+/** Whole calendar months from `start` to `end` (1 Dec – 31 Dec = 1). */
+const monthsSpanned = (start: Date, end: Date): number =>
+  (end.getUTCFullYear() - start.getUTCFullYear()) * 12 + end.getUTCMonth() - start.getUTCMonth() + 1;
+
+/** Cycles AFTER the current one that `months` buys (6 months monthly = 5); null when the cycle does not divide it. */
+export function extraCycles(months: number, frequency: Frequency): number | null {
+  const per = CYCLE_MONTHS[frequency];
+  if (frequency === 'ONE_TIME' || months % per !== 0 || months / per < 2) return null;
+  return months / per - 1;
+}
+
+/**
+ * The prepayment choices of an obligation. Only the schedule's LATEST cycle can be prepaid (the
+ * next cycles must not exist yet), on an ACTIVE project with an amount; the obligation must span one
+ * whole cycle of the schedule (else "6 months" would not be 6), and every cycle bought must start
+ * before the schedule ends.
+ */
+export function prepayOptions(period: { start: Date; end: Date }, s: PrepaySchedule | null): PrepayMonths[] {
+  if (!s || s.project.status !== 'ACTIVE' || s.amount <= 0n) return [];
+  if (s.last_generated_to?.getTime() !== period.end.getTime()) return [];
+  if (monthsSpanned(period.start, period.end) !== CYCLE_MONTHS[s.frequency]) return [];
+  const periodEnd = period.end;
+  return PREPAY_MONTHS.filter((m) => {
+    const extra = extraCycles(m, s.frequency);
+    if (!extra) return false;
+    const lastStart = new Date(
+      Date.UTC(periodEnd.getUTCFullYear(), periodEnd.getUTCMonth() + 1 + (extra - 1) * CYCLE_MONTHS[s.frequency], 1),
+    );
+    return !s.end_date || lastStart <= s.end_date;
+  });
+}

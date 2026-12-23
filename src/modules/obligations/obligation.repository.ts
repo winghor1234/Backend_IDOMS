@@ -102,6 +102,24 @@ const SORT_COLUMNS: Record<ObligationSortField, (o: SortOrder) => Prisma.Obligat
 };
 
 /** Obligation (+ status history) and the obligation-type catalogue. Soft-deleted rows are hidden. */
+/** What creating the next cycle of a schedule needs (generator + prepayment). */
+const CYCLE_SCHEDULE = {
+  id: true,
+  organization_id: true,
+  project_id: true,
+  obligation_type_id: true,
+  frequency: true,
+  amount: true,
+  due_day: true,
+  end_date: true,
+  last_generated_to: true,
+  calc_params: true,
+  obligation_type: { select: { default_due_day: true } },
+  project: { select: { status: true, sector: true, company: { select: { name: true } } } },
+} satisfies Prisma.ObligationScheduleSelect;
+
+export type CycleSchedule = Prisma.ObligationScheduleGetPayload<{ select: typeof CYCLE_SCHEDULE }>;
+
 export class ObligationRepository extends BaseRepository {
   private whereOf(organizationId: bigint, f: ObligationWhere): Prisma.ObligationWhereInput {
     const due = f.dueFrom || f.dueTo ? { ...(f.dueFrom ? { gte: f.dueFrom } : {}), ...(f.dueTo ? { lte: f.dueTo } : {}) } : undefined;
@@ -286,19 +304,25 @@ export class ObligationRepository extends BaseRepository {
         last_generated_to: { not: null, lt: today },
         project: { status: 'ACTIVE', deleted_at: null },
       },
-      select: {
-        id: true,
-        organization_id: true,
-        project_id: true,
-        obligation_type_id: true,
-        frequency: true,
-        amount: true,
-        due_day: true,
-        end_date: true,
-        last_generated_to: true,
-        obligation_type: { select: { default_due_day: true } },
-        project: { select: { sector: true, company: { select: { name: true } } } },
-      },
+      select: CYCLE_SCHEDULE,
+    });
+  }
+
+  /** Every live schedule of these projects, oldest first (the first per project = its registration schedule). */
+  findCycleSchedules(projectIds: readonly bigint[]) {
+    return this.db.obligationSchedule.findMany({
+      where: { project_id: { in: [...projectIds] }, deleted_at: null },
+      orderBy: { id: 'asc' },
+      select: CYCLE_SCHEDULE,
+    });
+  }
+
+  /** The project's registration schedule with what a new cycle needs (prepayment). */
+  findCycleSchedule(projectId: bigint) {
+    return this.db.obligationSchedule.findFirst({
+      where: { project_id: projectId, deleted_at: null },
+      orderBy: { id: 'asc' },
+      select: CYCLE_SCHEDULE,
     });
   }
 

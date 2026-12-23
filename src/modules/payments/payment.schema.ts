@@ -23,6 +23,8 @@ export const recordPaymentSchema = z
     bank_reference: reference.optional(),
     evidence_file_id: zId(),
     note: z.string().trim().max(1000).optional(),
+    /** ຈ່າຍລ່ວງໜ້າ: 6 or 12 months from this cycle on (the next cycles are created now); default this cycle only. */
+    months: z.union([z.literal(1), z.literal(6), z.literal(12)]).optional(),
   })
   .refine((v) => v.channel !== 'BANK_TRANSFER' || !!v.bank, { message: 'Choose the bank', path: ['bank'] });
 

@@ -1,6 +1,7 @@
 import type { ObligationStatus, PrismaClient } from '@/generated/prisma/client';
 import { OBLIGATION_TYPES, type ObligationTypeCode, seedObligationTypes } from '../shared/obligation-types';
 import { seedMessaging } from '../shared/messaging';
+import { seedSchedules } from './schedules';
 
 /**
  * Obligation types + one sample obligation per pipeline stage on the approved (ACTIVE) seed
@@ -197,5 +198,6 @@ export async function seedObligations(
       });
     }
   }
-  console.log(`  ✓ obligations: ${OBLIGATION_TYPES.length} types + ${SAMPLES.length} sample obligations (history, approval trail)`);
+  const schedules = await seedSchedules(prisma, orgId, typeId, actors.tracking);
+  console.log(`  ✓ obligations: ${OBLIGATION_TYPES.length} types + ${SAMPLES.length} sample obligations (history, approval trail), ${schedules} section-5 schedules`);
 }

@@ -85,6 +85,17 @@ export interface PayableOption {
   due_date: string;
   period_start: string;
   period_end: string;
+  /** Null when this obligation cannot be prepaid ahead (not the latest cycle, …). */
+  prepay: PrepayView | null;
+}
+
+export interface PrepayView {
+  months: number[];
+  /** What each next cycle will owe. */
+  cycle_amount: string;
+  cycle_months: number;
+  /** Registration section 5 "ຮອບຊຳລະ" — the default choice. */
+  plan_months: number | null;
 }
 
 export interface ReferenceMatch {

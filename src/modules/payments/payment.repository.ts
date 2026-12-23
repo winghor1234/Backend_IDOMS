@@ -163,15 +163,22 @@ export class PaymentRepository extends BaseRepository {
         due_date: true,
         period_start: true,
         period_end: true,
+        project_id: true,
         obligation_type: { select: { name: true } },
         project: { select: { company: { select: { name: true } } } },
       },
     });
   }
 
-  create(data: Prisma.PaymentUncheckedCreateInput, obligationId: bigint, createdBy: bigint) {
+  /** A payment and how its amount splits over the obligations it pays. */
+  create(data: Prisma.PaymentUncheckedCreateInput, allocations: { obligationId: bigint; amount: bigint }[], createdBy: bigint) {
     return this.db.payment.create({
-      data: { ...data, allocations: { create: [{ obligation_id: obligationId, amount: data.amount, created_by: createdBy }] } },
+      data: {
+        ...data,
+        allocations: {
+          create: allocations.map((a) => ({ obligation_id: a.obligationId, amount: a.amount, created_by: createdBy })),
+        },
+      },
     });
   }
 

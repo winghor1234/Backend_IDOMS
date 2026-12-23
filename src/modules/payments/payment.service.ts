@@ -9,10 +9,11 @@ import { paginate } from '@/common/utils/pagination';
 import { isoDate, parseDate, todayUtc } from '@/common/utils/date-only';
 import { withTransaction } from '@/infra/prisma';
 import { approvalService, type ApprovalService } from '@/modules/approvals/approval.service';
-import { type ObligationRepository, obligationRepository } from '@/modules/obligations/obligation.repository';
-import { PAYABLE, periodKeyOf } from '@/modules/obligations/obligation.rules';
+import { type CycleSchedule, type ObligationRepository, obligationRepository } from '@/modules/obligations/obligation.repository';
+import { type ObligationCycleService, obligationCycleService } from '@/modules/obligations/obligation-cycle.service';
+import { CYCLE_MONTHS, cycleAmount, PAYABLE, periodKeyOf } from '@/modules/obligations/obligation.rules';
 import { type PaymentRepository, type PaymentRow, paymentRepository } from '@/modules/payments/payment.repository';
-import { eventOf, reasonOf } from '@/modules/payments/payment.rules';
+import { eventOf, extraCycles, prepayOptions, reasonOf } from '@/modules/payments/payment.rules';
 import type { ListPaymentsQuery, RecordPaymentInput, ResubmitInput } from '@/modules/payments/payment.schema';
 import type {
   PayableOption,
@@ -20,9 +21,26 @@ import type {
   PaymentList,
   PaymentLogItem,
   PaymentView,
+  PrepayView,
   ReferenceMatch,
 } from '@/modules/payments/payment.types';
 import { toPaymentViews } from '@/modules/payments/payment.view';
+
+type PayableRow = {
+  id: bigint;
+  status: ObligationStatus;
+  code: string;
+  balance: bigint;
+  period_start: Date;
+  period_end: Date;
+  project_id: bigint;
+};
+
+/** Registration section 5 "ຮອບຊຳລະ" (1 / 6 / 12), kept in the schedule's `calc_params`. */
+const planMonthsOf = (raw: unknown): number | null => {
+  const v = raw && typeof raw === 'object' ? (raw as { plan_months?: unknown }).plan_months : null;
+  return typeof v === 'number' ? v : null;
+};
 
 const joinNote = (...parts: (string | null | undefined)[]): string | null => parts.filter(Boolean).join(' · ') || null;
 
@@ -45,6 +63,7 @@ export class PaymentService {
     private readonly repo: PaymentRepository = paymentRepository,
     private readonly obligations: ObligationRepository = obligationRepository,
     private readonly approvals: ApprovalService = approvalService,
+    private readonly cycles: Pick<ObligationCycleService, 'after' | 'create'> = obligationCycleService,
   ) {}
 
   async list(organizationId: bigint, scope: DataScope, query: ListPaymentsQuery): Promise<PaymentList> {
@@ -78,6 +97,7 @@ export class PaymentService {
   /** Obligations a payment can be recorded on right now. */
   async payable(organizationId: bigint, scope: DataScope, q?: string): Promise<{ items: PayableOption[] }> {
     const rows = await this.repo.payable(organizationId, scope, q || undefined);
+    const schedules = await this.firstSchedules(rows.map((o) => o.project_id));
     return {
       items: rows.map((o) => ({
         id: o.id,
@@ -90,22 +110,32 @@ export class PaymentService {
         due_date: isoDate(o.due_date),
         period_start: isoDate(o.period_start),
         period_end: isoDate(o.period_end),
+        prepay: prepayViewOf({ start: o.period_start, end: o.period_end }, schedules.get(o.project_id) ?? null),
       })),
     };
   }
 
-  /** "ບັນທຶກການຊຳລະ" — tracking records what the company paid, with the slip; finance verifies it next. */
+  /**
+   * "ບັນທຶກການຊຳລະ" — tracking records what the company paid, with the slip; finance verifies it next.
+   * With `months` 6 / 12 (ຈ່າຍລ່ວງໜ້າ) the next cycles are created now and the payment covers them all,
+   * in full — the money splits over this obligation's balance and each new cycle's amount.
+   */
   async record(organizationId: bigint, userId: bigint, obligationId: bigint, input: RecordPaymentInput): Promise<PaymentView> {
     const o = await this.loadPayable(organizationId, obligationId);
-    const amount = input.amount !== undefined ? BigInt(input.amount) : o.balance;
+    const ahead = input.months && input.months > 1 ? await this.prepayPlan(o, input.months) : null;
+    const total = ahead ? o.balance + BigInt(ahead.extra) * cycleAmount(ahead.schedule.amount, ahead.schedule.frequency) : o.balance;
+    const amount = input.amount !== undefined ? BigInt(input.amount) : total;
     if (amount <= 0n) throw new BadRequestError('Nothing is left to pay on this obligation');
-    if (amount > o.balance) throw new BadRequestError('The amount is more than the balance');
+    if (amount > total) throw new BadRequestError('The amount is more than the balance');
+    if (ahead && amount !== total) throw new BadRequestError('A payment ahead must pay every cycle in full');
     const paidDate = input.paid_date ? parseDate(input.paid_date) : todayUtc();
     if (paidDate > todayUtc()) throw new BadRequestError('The payment date cannot be in the future');
     await this.assertFile(organizationId, input.evidence_file_id);
 
-    const payment = await withTransaction(async (tx) => {
+    const { payment, covered } = await withTransaction(async (tx) => {
       const repo = this.repo.withDb(tx);
+      const next = ahead ? await this.createCycles(tx, ahead.schedule, o.period_end, ahead.extra, userId) : [];
+      const covered = [o, ...next];
       const key = periodKeyOf(new Date());
       const code = formatDocumentNo('PM', await nextDocumentNo(tx, organizationId, 'PM', key), key);
       const bankId = input.bank ? await repo.bankId(organizationId, input.bank) : null;
@@ -125,30 +155,74 @@ export class PaymentService {
           created_by: userId,
           updated_by: userId,
         },
-        o.id,
+        covered.map((c, i) => ({ obligationId: c.id, amount: i === 0 ? (ahead ? o.balance : amount) : c.balance })),
         userId,
       );
-      await this.toVerifying(tx, o, userId, 'RECORD_PAYMENT', joinNote(code, input.note));
-      return p;
+      for (const c of covered) await this.toVerifying(tx, c, userId, 'RECORD_PAYMENT', joinNote(code, input.note));
+      return { payment: p, covered };
     });
     recordAudit({
       action: AuditAction.CREATE,
       entityType: AUDIT_ENTITY.PAYMENT,
       entityId: payment.id,
       entityLabel: `${payment.code} ${o.code}`,
-      after: { code: payment.code, obligation: o.code, amount: amount.toString(), channel: input.channel, bank: input.bank ?? null },
+      after: {
+        code: payment.code,
+        obligation: covered.map((c) => c.code).join(', '),
+        amount: amount.toString(),
+        channel: input.channel,
+        bank: input.bank ?? null,
+        ...(ahead ? { months: input.months } : {}),
+      },
     });
     return this.get(organizationId, payment.id);
+  }
+
+  /** The prepayment asked for is allowed on this obligation (see `prepayOptions`). */
+  private async prepayPlan(o: PayableRow, months: number): Promise<{ schedule: CycleSchedule; extra: number }> {
+    const schedule = await this.obligations.findCycleSchedule(o.project_id);
+    const extra = schedule ? extraCycles(months, schedule.frequency) : null;
+    if (!schedule || !extra || !prepayOptions({ start: o.period_start, end: o.period_end }, schedule).includes(months as 6 | 12)) {
+      throw new BadRequestError(`This obligation cannot be paid ${months} months ahead`);
+    }
+    return { schedule, extra };
+  }
+
+  /** Inside `tx`: the `count` cycles after `last`, each NOTIFIED (history PREPAY_CREATE). */
+  private async createCycles(tx: Prisma.TransactionClient, s: CycleSchedule, last: Date, count: number, userId: bigint) {
+    const made: PayableRow[] = [];
+    const now = new Date();
+    for (let i = 0; i < count; i++) {
+      const cycle = await this.cycles.after(s, last);
+      const o = await this.cycles.create(tx, s, last, cycle, { action: 'PREPAY_CREATE', actorId: userId }, now);
+      if (!o) throw new ConflictError('The next cycle was just created — reload and try again');
+      made.push(o);
+      last = cycle.end;
+    }
+    return made;
+  }
+
+  /** The registration schedule (first one) of each project. */
+  private async firstSchedules(projectIds: bigint[]): Promise<Map<bigint, CycleSchedule>> {
+    const out = new Map<bigint, CycleSchedule>();
+    if (!projectIds.length) return out;
+    for (const s of await this.obligations.findCycleSchedules([...new Set(projectIds)])) {
+      if (!out.has(s.project_id)) out.set(s.project_id, s);
+    }
+    return out;
   }
 
   /** "ສົ່ງຢືນຢັນອີກຄັ້ງ" — tracking answers "ຂໍຫຼັກຖານເພີ່ມ" with a new slip. */
   async resubmit(organizationId: bigint, userId: bigint, id: bigint, input: ResubmitInput): Promise<PaymentView> {
     const p = await this.load(organizationId, id);
     if (p.status !== 'NEED_EVIDENCE') throw new ConflictError('Only a payment sent back for evidence can be resent');
-    const allocation = p.allocations[0];
-    if (!allocation) throw new ConflictError('This payment pays no obligation');
-    const o = await this.loadPayable(organizationId, allocation.obligation.id);
-    if (p.amount > o.balance) throw new ConflictError('The amount is now more than the balance — record a new payment');
+    if (!p.allocations.length) throw new ConflictError('This payment pays no obligation');
+    const covered: PayableRow[] = [];
+    for (const a of p.allocations) {
+      const o = await this.loadPayable(organizationId, a.obligation.id);
+      if (a.amount > o.balance) throw new ConflictError('The amount is now more than the balance — record a new payment');
+      covered.push(o);
+    }
     await this.assertFile(organizationId, input.evidence_file_id);
 
     await withTransaction(async (tx) => {
@@ -160,7 +234,7 @@ export class PaymentService {
         reject_reason: null,
         updated_by: userId,
       });
-      await this.toVerifying(tx, o, userId, 'RESUBMIT_PAYMENT', joinNote(p.code, input.note));
+      for (const o of covered) await this.toVerifying(tx, o, userId, 'RESUBMIT_PAYMENT', joinNote(p.code, input.note));
     });
     recordAudit({
       action: AuditAction.UPDATE,
@@ -313,6 +387,18 @@ export class PaymentService {
     await obs.update(o.id, { status: 'VERIFYING', previous_status: o.status, updated_by: userId });
     await obs.addHistory({ obligation_id: o.id, from_status: o.status, to_status: 'VERIFYING', action, note, actor_id: userId });
   }
+}
+
+/** What the record form needs to offer "6 / 12 ເດືອນ" on an obligation. */
+function prepayViewOf(period: { start: Date; end: Date }, s: CycleSchedule | null): PrepayView | null {
+  const months = prepayOptions(period, s);
+  if (!s || !months.length) return null;
+  return {
+    months,
+    cycle_amount: cycleAmount(s.amount, s.frequency).toString(),
+    cycle_months: CYCLE_MONTHS[s.frequency],
+    plan_months: planMonthsOf(s.calc_params),
+  };
 }
 
 export const paymentService = new PaymentService();

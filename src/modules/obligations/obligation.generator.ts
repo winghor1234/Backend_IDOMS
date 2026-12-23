@@ -1,16 +1,15 @@
-import { type PeriodService, periodService } from '@/modules/periods/period.service';
 import { type BranchScopeService, branchScopeService } from '@/modules/branches/branch-scope.service';
 import { logger } from '@/config/logger';
-import { formatDocumentNo, nextDocumentNo } from '@/common/sequence/document-number';
 import { todayUtc } from '@/common/utils/date-only';
 import { withTransaction } from '@/infra/prisma';
 import { notifyUsers } from '@/modules/notifications/notification.service';
 import { emitDataChanged } from '@/common/realtime/data-changed';
-import { type ObligationRepository, obligationRepository } from '@/modules/obligations/obligation.repository';
-import { cycleAmount, cycleFrom, dayAfter, periodKeyOf } from '@/modules/obligations/obligation.rules';
+import { type CycleSchedule, type ObligationRepository, obligationRepository } from '@/modules/obligations/obligation.repository';
+import { type ObligationCycleService, obligationCycleService } from '@/modules/obligations/obligation-cycle.service';
+import { cycleAmount, dayAfter } from '@/modules/obligations/obligation.rules';
 import { type StaffRepository, staffRepository } from '@/common/people/staff.repository';
 
-type DueSchedule = Awaited<ReturnType<ObligationRepository['dueSchedules']>>[number];
+const AUTO = { action: 'AUTO_CREATE', actorId: null } as const;
 
 /**
  * Automatic cycles (ANALYSIS §9.2): once a project's first obligation is approved, every next
@@ -20,9 +19,9 @@ type DueSchedule = Awaited<ReturnType<ObligationRepository['dueSchedules']>>[num
  */
 export class ObligationGenerator {
   constructor(
-    private readonly repo: ObligationRepository = obligationRepository,
+    private readonly repo: Pick<ObligationRepository, 'dueSchedules'> = obligationRepository,
     private readonly staff: Pick<StaffRepository, 'withPermission'> = staffRepository,
-    private readonly periods: Pick<PeriodService, 'dueFor'> = periodService,
+    private readonly cycles: Pick<ObligationCycleService, 'after' | 'create'> = obligationCycleService,
     private readonly scopes: Pick<BranchScopeService, 'whoSees'> = branchScopeService,
   ) {}
 
@@ -40,40 +39,14 @@ export class ObligationGenerator {
     return created;
   }
 
-  private async catchUp(s: DueSchedule, today: Date, now: Date): Promise<number> {
-    const amount = cycleAmount(s.amount, s.frequency);
-    if (amount <= 0n || !s.last_generated_to) return 0;
-    const dueDay = s.due_day ?? s.obligation_type.default_due_day;
+  private async catchUp(s: CycleSchedule, today: Date, now: Date): Promise<number> {
+    if (cycleAmount(s.amount, s.frequency) <= 0n || !s.last_generated_to) return 0;
     let last = s.last_generated_to;
     let created = 0;
     for (let start = dayAfter(last); start <= today && (!s.end_date || start <= s.end_date); start = dayAfter(last)) {
-      const planned = cycleFrom(start, s.frequency, dueDay);
-      // An active period of the department sets the due date; otherwise the project's own schedule.
-      const set = await this.periods.dueFor(s.organization_id, s.project.sector, s.frequency, planned.start);
-      const cycle = set ? { ...planned, due: set.due } : planned;
+      const cycle = await this.cycles.after(s, last);
       const from = last;
-      const ob = await withTransaction(async (tx) => {
-        const repo = this.repo.withDb(tx);
-        if (!(await repo.advanceSchedule(s.id, from, cycle.end))) return null;
-        const key = periodKeyOf(cycle.start);
-        const o = await repo.create({
-          organization_id: s.organization_id,
-          code: formatDocumentNo('OB', await nextDocumentNo(tx, s.organization_id, 'OB', key), key),
-          project_id: s.project_id,
-          obligation_type_id: s.obligation_type_id,
-          schedule_id: s.id,
-          period_start: cycle.start,
-          period_end: cycle.end,
-          due_date: cycle.due,
-          amount,
-          balance: amount,
-          status: 'NOTIFIED',
-          approved_at: now,
-          notified_at: now,
-        });
-        await repo.addHistory({ obligation_id: o.id, from_status: null, to_status: 'NOTIFIED', action: 'AUTO_CREATE', actor_id: null });
-        return o;
-      });
+      const ob = await withTransaction((tx) => this.cycles.create(tx, s, from, cycle, AUTO, now));
       if (!ob) break; // another run is on this schedule
       last = cycle.end;
       created++;
@@ -83,7 +56,7 @@ export class ObligationGenerator {
   }
 
   /** In-app note to the tracking staff: a new obligation is out. */
-  private async notify(s: DueSchedule, o: { id: bigint; code: string }) {
+  private async notify(s: CycleSchedule, o: { id: bigint; code: string }) {
     emitDataChanged(s.organization_id, 'obligations');
     const holders = await this.staff.withPermission(s.organization_id, 'obligations.manage');
     const staff = await this.scopes.whoSees(s.organization_id, 'obligation', o.id, holders);
