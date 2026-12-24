@@ -34,6 +34,14 @@ export const geoOptionsQuery = z.object({
   parent_id: zId().optional(),
 });
 
+/** GET /geo/areas/next-code — the code a new area would get. */
+export const geoNextCodeQuery = z
+  .object({ level, parent_id: zId().optional() })
+  .refine((v) => v.level === 'PROVINCE' || v.parent_id !== undefined, {
+    message: 'A district or village needs its parent',
+    path: ['parent_id'],
+  });
+
 /** GET /geo/areas/check — does a code / name already exist? (the form flags it while typing). */
 export const geoCheckQuery = z.object({
   level,
@@ -48,7 +56,8 @@ export const createGeoSchema = z
   .object({
     level,
     parent_id: zId().nullable().optional(),
-    code,
+    /** Left out = the next code under the parent (`nextCode`). */
+    code: code.optional(),
     name_lo: nameLo,
     name_en: nameEn,
     is_active: z.boolean().optional(),
@@ -71,6 +80,7 @@ export const updateGeoSchema = z
 
 export type ListGeoQuery = z.infer<typeof listGeoQuery>;
 export type GeoOptionsQuery = z.infer<typeof geoOptionsQuery>;
+export type GeoNextCodeQuery = z.infer<typeof geoNextCodeQuery>;
 export type GeoCheckQuery = z.infer<typeof geoCheckQuery>;
 export type CreateGeoInput = z.infer<typeof createGeoSchema>;
 export type UpdateGeoInput = z.infer<typeof updateGeoSchema>;

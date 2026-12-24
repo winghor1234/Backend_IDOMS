@@ -144,3 +144,34 @@ export function prepayOptions(period: { start: Date; end: Date }, s: PrepaySched
     return !s.end_date || lastStart <= s.end_date;
   });
 }
+
+/* ຄ່າເລີ່ມຕົ້ນຂອງຟອມບັນທຶກ = ສ່ວນ 5 ຂອງການຂຶ້ນທະບຽນ */
+
+const TERM_CHANNELS = ['BANK_TRANSFER', 'TAXRIS', 'CASH'] as const;
+const TERM_BANKS = ['BCEL', 'LDB', 'ST_BANK', 'JDB'] as const;
+const oneOf = <T extends string>(list: readonly T[], v: unknown): T | null =>
+  list.includes(v as T) ? (v as T) : null;
+
+/** How the business said it pays (section 5), read from the schedule's `calc_params`. */
+export interface PayTerms {
+  channel: (typeof TERM_CHANNELS)[number] | null;
+  bank: (typeof TERM_BANKS)[number] | null;
+  /** "ຮອບຊຳລະ" 1 / 6 / 12. */
+  plan_months: number | null;
+}
+
+/**
+ * Section 5 of a schedule. Older rows saved only `pay_method` (CASH / ONLINE): cash stays cash,
+ * online with a bank is a bank transfer.
+ */
+export function payTermsOf(raw: unknown): PayTerms {
+  const p = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const bank = oneOf(TERM_BANKS, p.bank);
+  const legacy = p.pay_method === 'CASH' ? 'CASH' : bank ? 'BANK_TRANSFER' : null;
+  const channel = oneOf(TERM_CHANNELS, p.pay_channel) ?? legacy;
+  return {
+    channel,
+    bank: channel === 'BANK_TRANSFER' ? bank : null,
+    plan_months: typeof p.plan_months === 'number' ? p.plan_months : null,
+  };
+}

@@ -1,233 +1,111 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { GeoLevel, PrismaClient } from '@/generated/prisma/client';
+import { parseCsv } from '@/modules/imports/import.rules';
 
 /**
- * ແຂວງ / ເມືອງ / ບ້ານ of Lao PDR — the same list the registration form used until now
- * (`frontend/src/modules/common/model/locations.ts`). Province codes are the official
- * province numbers (P01 Vientiane Capital … P18 Xaisomboun). District codes are the
- * province number plus the district's place in the list (D0101 …), village codes extend
- * the district's (V010101 …). Districts and villages have no English name yet — the
- * administrator adds them in ພູມສາດ.
+ * ແຂວງ / ເມືອງ / ບ້ານ of Lao PDR from the national dataset in `<repo>/data/geo/*.csv`
+ * (provinces LA01…LA18, districts LA0101…, villages LV…). Village rows the dataset flags
+ * inactive (duplicates, broken names) are left out.
  */
-interface ProvinceSeed {
-  no: string;
-  lo: string;
-  en: string;
-  districts: Record<string, readonly string[]>;
+const DATA_DIR = process.env.GEO_DATA_DIR ?? resolve(dirname(fileURLToPath(import.meta.url)), '../../../../data/geo');
+
+interface AreaSeed {
+  level: GeoLevel;
+  code: string;
+  parentCode: string | null;
+  name_lo: string;
+  name_en: string | null;
 }
 
-const PROVINCES: readonly ProvinceSeed[] = [
-  {
-    no: '01',
-    lo: 'ນະຄອນຫຼວງວຽງຈັນ',
-    en: 'Vientiane Capital',
-    districts: {
-      ຈັນທະບູລີ: ['ຫັດສະດີ', 'ມີໄຊ', 'ອານຸ', 'ຫາຍໂສກ', 'ສີສະເກດ', 'ວັດຈັນ'],
-      ສີໂຄດຕະບອງ: ['ດົງນາໂຊກ', 'ໜອງດ້ວງ', 'ສີໄຄ', 'ດອນກອຍ'],
-      ໄຊເສດຖາ: ['ໂພນໄຊ', 'ໂພນທັນ', 'ໜອງບອນ', 'ທາດຫຼວງ'],
-      ສີສັດຕະນາກ: ['ທາດຂາວ', 'ສີສັດຕະນາກ', 'ດົງປາລານ'],
-      ນາຊາຍທອງ: [],
-      ໄຊທານີ: ['ດົງໂດກ', 'ໂພນສະຫວ່າງ'],
-      ຫາດຊາຍຟອງ: [],
-      ສັງທອງ: [],
-      ປາກງື່ມ: [],
-    },
-  },
-  {
-    no: '02',
-    lo: 'ຜົ້ງສາລີ',
-    en: 'Phongsaly',
-    districts: { ຜົ້ງສາລີ: [], ໃໝ່: [], ຂວາ: [], ສຳພັນ: [], ບຸນເໜືອ: [], ຍອດອູ: [], ບຸນໃຕ້: [] },
-  },
-  { no: '03', lo: 'ຫຼວງນ້ຳທາ', en: 'Luang Namtha', districts: { ຫຼວງນ້ຳທາ: [], ສິງ: [], ລອງ: [], ວຽງພູຄາ: [], ນາແລ: [] } },
-  {
-    no: '04',
-    lo: 'ອຸດົມໄຊ',
-    en: 'Oudomxay',
-    districts: { ໄຊ: [], ຫຼາ: [], ນາໝໍ້: [], ງາ: [], ແບ່ງ: [], ຮຸນ: [], ປາກແບ່ງ: [] },
-  },
-  { no: '05', lo: 'ບໍ່ແກ້ວ', en: 'Bokeo', districts: { ຫ້ວຍຊາຍ: [], ຕົ້ນເຜິ້ງ: [], ເມິງ: [], ຜາອຸດົມ: [], ປາກທາ: [] } },
-  {
-    no: '06',
-    lo: 'ຫຼວງພະບາງ',
-    en: 'Luang Prabang',
-    districts: {
-      ຫຼວງພະບາງ: [],
-      ຊຽງເງິນ: [],
-      ນານ: [],
-      ປາກອູ: [],
-      ນ້ຳບາກ: [],
-      ງອຍ: [],
-      ປາກແຊງ: [],
-      ໂພນໄຊ: [],
-      ຈອມເພັດ: [],
-      ວຽງຄຳ: [],
-      ພູຄູນ: [],
-      ໂພນທອງ: [],
-    },
-  },
-  {
-    no: '07',
-    lo: 'ຫົວພັນ',
-    en: 'Houaphanh',
-    districts: {
-      ຊຳເໜືອ: [],
-      ຊຽງຄໍ້: [],
-      ວຽງທອງ: [],
-      ວຽງໄຊ: [],
-      ຫົວເມືອງ: [],
-      ຊຳໃຕ້: [],
-      ສົບເບົາ: [],
-      ແອດ: [],
-      ກວັນ: [],
-      ຊ່ອນ: [],
-    },
-  },
-  {
-    no: '08',
-    lo: 'ໄຊຍະບູລີ',
-    en: 'Xayaboury',
-    districts: {
-      ໄຊຍະບູລີ: [],
-      ຄອບ: [],
-      ຫົງສາ: [],
-      ເງິນ: [],
-      ຊຽງຮ່ອນ: [],
-      ພຽງ: [],
-      ປາກລາຍ: [],
-      ແກ່ນທ້າວ: [],
-      ບໍ່ແຕນ: [],
-      ທົ່ງມີໄຊ: [],
-      ໄຊຊະຖານ: [],
-    },
-  },
-  {
-    no: '09',
-    lo: 'ຊຽງຂວາງ',
-    en: 'Xiengkhouang',
-    districts: { ແປກ: [], ຄຳ: [], ໜອງແຮດ: [], ຄູນ: [], ໝອກໃໝ່: [], ພູກູດ: [], ຜາໄຊ: [] },
-  },
-  {
-    no: '10',
-    lo: 'ແຂວງວຽງຈັນ',
-    en: 'Vientiane Province',
-    districts: {
-      ໂພນໂຮງ: [],
-      ທຸລະຄົມ: [],
-      ແກ້ວອຸດົມ: [],
-      ກາສີ: [],
-      ວັງວຽງ: [],
-      ເຟືອງ: [],
-      ຊະນະຄາມ: [],
-      ແມດ: [],
-      ຫີນເຫີບ: [],
-      ວຽງຄຳ: [],
-      ໝື່ນ: [],
-    },
-  },
-  {
-    no: '11',
-    lo: 'ບໍລິຄຳໄຊ',
-    en: 'Bolikhamxay',
-    districts: { ປາກຊັນ: [], ທ່າພະບາດ: [], ປາກກະດິງ: [], ບໍລິຄັນ: [], ຄຳເກີດ: [], ວຽງທອງ: [], ໄຊຈຳພອນ: [] },
-  },
-  {
-    no: '12',
-    lo: 'ຄຳມ່ວນ',
-    en: 'Khammouane',
-    districts: {
-      ທ່າແຂກ: [],
-      ມະຫາໄຊ: [],
-      ໜອງບົກ: [],
-      ຫີນບູນ: [],
-      ຍົມມະລາດ: [],
-      ບົວລະພາ: [],
-      ນາກາຍ: [],
-      ເຊບັ້ງໄຟ: [],
-      ໄຊບົວທອງ: [],
-      ຄູນຄຳ: [],
-    },
-  },
-  {
-    no: '13',
-    lo: 'ສະຫວັນນະເຂດ',
-    en: 'Savannakhet',
-    districts: {
-      'ໄກສອນ ພົມວິຫານ': [],
-      ອຸທຸມພອນ: [],
-      ອາດສະພັງທອງ: [],
-      ພີນ: [],
-      ເຊໂປນ: [],
-      ນອງ: [],
-      ທ່າປາງທອງ: [],
-      ສອງຄອນ: [],
-      ຈຳພອນ: [],
-      ຊົນນະບູລີ: [],
-      ໄຊບູລີ: [],
-      ວິລະບູລີ: [],
-      ອາດສະພອນ: [],
-      ໄຊພູທອງ: [],
-      ພະລານໄຊ: [],
-    },
-  },
-  {
-    no: '14',
-    lo: 'ສາລະວັນ',
-    en: 'Salavan',
-    districts: { ສາລະວັນ: [], ຕະໂອ້ຍ: [], ຕຸ້ມລານ: [], ລະຄອນເພັງ: [], ວາປີ: [], ຄົງເຊໂດນ: [], ເລົ່າງາມ: [], ສະມ້ວຍ: [] },
-  },
-  { no: '15', lo: 'ເຊກອງ', en: 'Sekong', districts: { ລະມາມ: [], ກະລຶມ: [], ດາກຈຶງ: [], ທ່າແຕງ: [] } },
-  {
-    no: '16',
-    lo: 'ຈຳປາສັກ',
-    en: 'Champasak',
-    districts: {
-      ປາກເຊ: [],
-      ຊະນະສົມບູນ: [],
-      ບາຈຽງຈະເລີນສຸກ: [],
-      ປາກຊ່ອງ: [],
-      ປະທຸມພອນ: [],
-      ໂພນທອງ: [],
-      ຈຳປາສັກ: [],
-      ສຸຂຸມາ: [],
-      ມູນລະປາໂມກ: [],
-      ໂຂງ: [],
-    },
-  },
-  { no: '17', lo: 'ອັດຕະປື', en: 'Attapeu', districts: { ໄຊເສດຖາ: [], ສາມັກຄີໄຊ: [], ສະໜາມໄຊ: [], ສານໄຊ: [], ພູວົງ: [] } },
-  { no: '18', lo: 'ໄຊສົມບູນ', en: 'Xaisomboun', districts: { ອະນຸວົງ: [], ລ້ອງແຈ້ງ: [], ລ້ອງຊານ: [], ຮົ່ມ: [], ທ່າໂທມ: [] } },
-];
+/** Old two-letter spellings → the single Lao letters the rest of the system uses (ຫລ → ຫຼ, ຫນ → ໜ, ຫມ → ໝ). */
+export const laoSpelling = (s: string) => s.replace(/ຫລ/g, 'ຫຼ').replace(/ຫນ/g, 'ໜ').replace(/ຫມ/g, 'ໝ').trim();
 
-const two = (i: number) => String(i + 1).padStart(2, '0');
+/** The CSV as objects keyed by its header row. */
+type CsvRow = Record<string, string | undefined>;
+
+function readCsv(file: string): CsvRow[] {
+  const [header = [], ...rows] = parseCsv(readFileSync(resolve(DATA_DIR, file), 'utf8'));
+  return rows.map((cells) => Object.fromEntries(header.map((h, i) => [h.trim(), (cells[i] ?? '').trim()])));
+}
+
+const col = (r: CsvRow, name: string) => r[name] ?? '';
+
+const seedOf = (level: GeoLevel, r: CsvRow, parentCode: string | null): AreaSeed => ({
+  level,
+  code: col(r, 'code'),
+  parentCode,
+  name_lo: laoSpelling(col(r, 'name_lo')),
+  name_en: col(r, 'name_en') || null,
+});
+
+/** Provinces, then districts, then villages — parents always come before their children. */
+export function readGeoDataset(): AreaSeed[] {
+  return [
+    ...readCsv('dataset-provinces.csv').map((r) => seedOf('PROVINCE', r, null)),
+    ...readCsv('dataset-districts.csv').map((r) => seedOf('DISTRICT', r, col(r, 'province_code'))),
+    ...readCsv('dataset-villages.csv')
+      .filter((r) => col(r, 'is_active') === 'true')
+      .map((r) => seedOf('VILLAGE', r, col(r, 'district_code'))),
+  ];
+}
+
+interface Existing {
+  id: bigint;
+  level: GeoLevel;
+  code: string;
+  parent_id: bigint | null;
+  name_lo: string;
+}
+
+const nameKey = (level: GeoLevel, parentId: bigint | null, name: string) => `${level}:${parentId ?? ''}:${laoSpelling(name)}`;
+
+/** The earlier hand-made list numbered provinces P01…P18 — the same official order as LA01…LA18. */
+const legacyCode = (a: AreaSeed) => (a.level === 'PROVINCE' ? a.code.replace(/^LA/, 'P') : null);
+
+const CHUNK = 1000;
 
 /**
- * Creates the areas that are missing (matched on org + code). Never overwrites an existing
- * row, so names or flags the administrator changed survive a re-run. Returns how many were added.
+ * Adds the dataset's missing areas (matched on org + code). Never overwrites a row, so names or
+ * flags the administrator changed survive a re-run. A row of the earlier hand-made list (same
+ * place: same parent + same name, or the province number) takes the dataset code instead of
+ * getting a twin, so projects already linked to it stay linked. Returns how many were added.
  */
 export async function seedGeoAreas(prisma: PrismaClient, orgId: bigint): Promise<number> {
+  const rows: Existing[] = await prisma.geoArea.findMany({
+    where: { organization_id: orgId },
+    select: { id: true, level: true, code: true, parent_id: true, name_lo: true },
+  });
+  const byCode = new Map(rows.map((r) => [r.code, r]));
+  const byName = new Map(rows.map((r) => [nameKey(r.level, r.parent_id, r.name_lo), r]));
+  const dataset = readGeoDataset();
+  const datasetCodes = new Set(dataset.map((d) => d.code));
   let added = 0;
-  const ensure = async (level: GeoLevel, code: string, nameLo: string, nameEn: string | null, parentId: bigint | null) => {
-    const found = await prisma.geoArea.findUnique({
-      where: { organization_id_code: { organization_id: orgId, code } },
-      select: { id: true },
-    });
-    if (found) return found.id;
-    const row = await prisma.geoArea.create({
-      data: { organization_id: orgId, level, code, name_lo: nameLo, name_en: nameEn, parent_id: parentId },
-      select: { id: true },
-    });
-    added += 1;
-    return row.id;
-  };
 
-  for (const p of PROVINCES) {
-    const provinceId = await ensure('PROVINCE', `P${p.no}`, p.lo, p.en, null);
-    const districts = Object.entries(p.districts);
-    for (const [di, [district, villages]] of districts.entries()) {
-      const dCode = `${p.no}${two(di)}`;
-      const districtId = await ensure('DISTRICT', `D${dCode}`, district, null, provinceId);
-      for (const [vi, village] of villages.entries()) {
-        await ensure('VILLAGE', `V${dCode}${two(vi)}`, village, null, districtId);
+  for (const level of ['PROVINCE', 'DISTRICT', 'VILLAGE'] as const) {
+    const fresh = [];
+    for (const a of dataset.filter((d) => d.level === level)) {
+      if (byCode.has(a.code)) continue;
+      const parentId = a.parentCode ? (byCode.get(a.parentCode)?.id ?? null) : null;
+      if (a.parentCode && parentId === null) continue;
+      const legacy = legacyCode(a);
+      const old = byName.get(nameKey(level, parentId, a.name_lo)) ?? (legacy ? byCode.get(legacy) : undefined);
+      if (old && !datasetCodes.has(old.code)) {
+        await prisma.geoArea.update({ where: { id: old.id }, data: { code: a.code } });
+        byCode.set(a.code, { ...old, code: a.code });
+        continue;
       }
+      fresh.push({ organization_id: orgId, level, code: a.code, parent_id: parentId, name_lo: a.name_lo, name_en: a.name_en });
+    }
+    for (let i = 0; i < fresh.length; i += CHUNK) {
+      const part = fresh.slice(i, i + CHUNK);
+      added += (await prisma.geoArea.createMany({ data: part, skipDuplicates: true })).count;
+      const made = await prisma.geoArea.findMany({
+        where: { organization_id: orgId, code: { in: part.map((p) => p.code) } },
+        select: { id: true, level: true, code: true, parent_id: true, name_lo: true },
+      });
+      for (const m of made) byCode.set(m.code, m);
     }
   }
   return added;

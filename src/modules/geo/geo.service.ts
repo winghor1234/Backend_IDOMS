@@ -7,10 +7,12 @@ import { paginate, type Paginated } from '@/common/utils/pagination';
 import { withTransaction } from '@/infra/prisma';
 import { type GeoRepository, type GeoRow, geoRepository, type UsageCounts } from '@/modules/geo/geo.repository';
 import {
+  CODE_PREFIX,
   fullName,
   type GeoUsage,
   isInUse,
   movesUsedArea,
+  nextCode,
   PARENT_LEVEL,
   placeChainError,
   type PlaceIds,
@@ -169,16 +171,30 @@ export class GeoService {
     return { code_taken: other(byCode), name_taken: other(byName) };
   }
 
+  /**
+   * The code a new area under this parent gets (GET /geo/areas/next-code, and create when no code
+   * is sent). Two admins adding at the same moment: the second save gets the usual 409 code clash.
+   */
+  async nextCode(organizationId: bigint, level: GeoLevel, parentId: bigint | null): Promise<string> {
+    const [parent, siblings, taken] = await Promise.all([
+      parentId === null ? null : this.repo.findInOrg(organizationId, parentId),
+      this.repo.childCodes(organizationId, level, parentId),
+      this.repo.codesStartingWith(organizationId, CODE_PREFIX[level]),
+    ]);
+    return nextCode(level, parent?.code ?? null, siblings, taken);
+  }
+
   async create(organizationId: bigint, userId: bigint, input: CreateGeoInput): Promise<GeoAreaDetail> {
     const parentId = input.level === 'PROVINCE' ? null : (input.parent_id ?? null);
     await this.assertParent(organizationId, input.level, parentId);
-    await this.assertUnique(organizationId, input.level, parentId, input.code, input.name_lo);
-    const row = await this.saveUnique(organizationId, input.level, parentId, input.code, input.name_lo, () =>
+    const code = input.code ?? (await this.nextCode(organizationId, input.level, parentId));
+    await this.assertUnique(organizationId, input.level, parentId, code, input.name_lo);
+    const row = await this.saveUnique(organizationId, input.level, parentId, code, input.name_lo, () =>
       this.repo.create({
         organization_id: organizationId,
         level: input.level,
         parent_id: parentId,
-        code: input.code,
+        code,
         name_lo: input.name_lo,
         name_en: input.name_en,
         is_active: input.is_active ?? true,

@@ -13,7 +13,7 @@ import { type CycleSchedule, type ObligationRepository, obligationRepository } f
 import { type ObligationCycleService, obligationCycleService } from '@/modules/obligations/obligation-cycle.service';
 import { CYCLE_MONTHS, cycleAmount, PAYABLE, periodKeyOf } from '@/modules/obligations/obligation.rules';
 import { type PaymentRepository, type PaymentRow, paymentRepository } from '@/modules/payments/payment.repository';
-import { eventOf, extraCycles, prepayOptions, reasonOf } from '@/modules/payments/payment.rules';
+import { eventOf, extraCycles, payTermsOf, prepayOptions, reasonOf } from '@/modules/payments/payment.rules';
 import type { ListPaymentsQuery, RecordPaymentInput, ResubmitInput } from '@/modules/payments/payment.schema';
 import type {
   PayableOption,
@@ -34,12 +34,6 @@ type PayableRow = {
   period_start: Date;
   period_end: Date;
   project_id: bigint;
-};
-
-/** Registration section 5 "ຮອບຊຳລະ" (1 / 6 / 12), kept in the schedule's `calc_params`. */
-const planMonthsOf = (raw: unknown): number | null => {
-  const v = raw && typeof raw === 'object' ? (raw as { plan_months?: unknown }).plan_months : null;
-  return typeof v === 'number' ? v : null;
 };
 
 const joinNote = (...parts: (string | null | undefined)[]): string | null => parts.filter(Boolean).join(' · ') || null;
@@ -111,6 +105,7 @@ export class PaymentService {
         period_start: isoDate(o.period_start),
         period_end: isoDate(o.period_end),
         prepay: prepayViewOf({ start: o.period_start, end: o.period_end }, schedules.get(o.project_id) ?? null),
+        terms: payTermsOf(schedules.get(o.project_id)?.calc_params),
       })),
     };
   }
@@ -397,7 +392,7 @@ function prepayViewOf(period: { start: Date; end: Date }, s: CycleSchedule | nul
     months,
     cycle_amount: cycleAmount(s.amount, s.frequency).toString(),
     cycle_months: CYCLE_MONTHS[s.frequency],
-    plan_months: planMonthsOf(s.calc_params),
+    plan_months: payTermsOf(s.calc_params).plan_months,
   };
 }
 

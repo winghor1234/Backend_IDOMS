@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import { aging, agingBucketOf, eventOf, extraCycles, lastMonths, monthBars, monthRange, type PrepaySchedule, prepayOptions, reasonOf } from './payment.rules';
+import { aging, agingBucketOf, eventOf, extraCycles, lastMonths, monthBars, monthRange, payTermsOf, type PrepaySchedule, prepayOptions, reasonOf } from './payment.rules';
 
 const d = (iso: string) => new Date(`${iso}T00:00:00Z`);
 
@@ -94,5 +94,26 @@ describe('prepayment rules', () => {
   it('offers nothing when the obligation is not one whole cycle of the schedule', () => {
     // a one-month obligation on a quarterly schedule: "6 months" would really be 4
     expect(prepayOptions(dec, schedule({ frequency: 'QUARTERLY' }))).toEqual([]);
+  });
+});
+
+describe('payTermsOf', () => {
+  it('reads section 5', () => {
+    expect(payTermsOf({ pay_channel: 'BANK_TRANSFER', bank: 'LDB', plan_months: 6 })).toEqual({
+      channel: 'BANK_TRANSFER',
+      bank: 'LDB',
+      plan_months: 6,
+    });
+  });
+  it('drops the bank when the channel has none', () => {
+    expect(payTermsOf({ pay_channel: 'TAXRIS', bank: 'BCEL' })).toEqual({ channel: 'TAXRIS', bank: null, plan_months: null });
+  });
+  it('falls back on the old pay_method', () => {
+    expect(payTermsOf({ pay_method: 'CASH' }).channel).toBe('CASH');
+    expect(payTermsOf({ pay_method: 'ONLINE', bank: 'JDB' })).toMatchObject({ channel: 'BANK_TRANSFER', bank: 'JDB' });
+  });
+  it('is empty without settings', () => {
+    expect(payTermsOf(null)).toEqual({ channel: null, bank: null, plan_months: null });
+    expect(payTermsOf({ pay_channel: 'OTHER', bank: 'XYZ' })).toEqual({ channel: null, bank: null, plan_months: null });
   });
 });

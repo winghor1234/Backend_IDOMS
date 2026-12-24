@@ -98,6 +98,24 @@ export class GeoRepository extends BaseRepository {
     });
   }
 
+  /** Codes of the areas directly under a parent (provinces when parentId is null). */
+  async childCodes(organizationId: bigint, level: GeoLevel, parentId: bigint | null): Promise<string[]> {
+    const rows = await this.db.geoArea.findMany({
+      where: { organization_id: organizationId, level, parent_id: parentId },
+      select: { code: true },
+    });
+    return rows.map((r) => r.code);
+  }
+
+  /** Every code of the organization starting with a prefix — codes are unique across levels. */
+  async codesStartingWith(organizationId: bigint, prefix: string): Promise<Set<string>> {
+    const rows = await this.db.geoArea.findMany({
+      where: { organization_id: organizationId, code: { startsWith: prefix } },
+      select: { code: true },
+    });
+    return new Set(rows.map((r) => r.code));
+  }
+
   findByCode(organizationId: bigint, code: string) {
     return this.db.geoArea.findFirst({ where: { organization_id: organizationId, code }, select: { id: true } });
   }

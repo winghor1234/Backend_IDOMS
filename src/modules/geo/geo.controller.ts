@@ -2,7 +2,7 @@ import type { Request, Response } from 'express';
 import { orgOf, queryOf, userOf } from '@/common/http/auth-context';
 import { idOf } from '@/common/http/params';
 import { geoService } from '@/modules/geo/geo.service';
-import type { GeoCheckQuery, GeoOptionsQuery, ListGeoQuery } from '@/modules/geo/geo.schema';
+import type { GeoCheckQuery, GeoNextCodeQuery, GeoOptionsQuery, ListGeoQuery } from '@/modules/geo/geo.schema';
 
 export const geoController = {
   /** GET /geo/areas */
@@ -23,6 +23,12 @@ export const geoController = {
   /** GET /geo/areas/check — code / name already taken? */
   async check(req: Request, res: Response): Promise<void> {
     res.json(await geoService.check(orgOf(req), queryOf<GeoCheckQuery>(req)));
+  },
+
+  /** GET /geo/areas/next-code — the code a new area would get. */
+  async nextCode(req: Request, res: Response): Promise<void> {
+    const q = queryOf<GeoNextCodeQuery>(req);
+    res.json({ code: await geoService.nextCode(orgOf(req), q.level, q.parent_id ?? null) });
   },
 
   /** GET /geo/areas/:id */

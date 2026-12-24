@@ -1,5 +1,5 @@
 import type { Paginated } from '@/common/utils/pagination';
-import type { AgingBucket, PaymentEvent } from './payment.rules';
+import type { AgingBucket, PaymentEvent, PayTerms } from './payment.rules';
 
 /** Money is BigInt in the DB and a decimal STRING on the wire. */
 export interface PaymentView {
@@ -87,6 +87,8 @@ export interface PayableOption {
   period_end: string;
   /** Null when this obligation cannot be prepaid ahead (not the latest cycle, …). */
   prepay: PrepayView | null;
+  /** Registration section 5 — the record form's defaults (channel, bank, months). */
+  terms: PayTerms;
 }
 
 export interface PrepayView {

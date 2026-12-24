@@ -1,26 +1,6 @@
-import type {
-  CommitItem,
-  ImportPreview,
-  ImportResult,
-  PreviewRow,
-  RawRow,
-  RowCommit,
-  RowDecision,
-} from './types';
-
-/**
- * Generic import orchestration shared across modules. Owns the module-agnostic parts — intra-file
- * duplicate detection on a key, per-row status tallying, and the preview/result envelope — while a
- * module injects its own per-row `evaluate` (preview) / `apply` (commit) logic. Pure with respect
- * to the DB: the module's closures capture whatever they preloaded.
- */
+import type { CommitItem, ImportPreview, ImportResult, PreviewRow, RawRow, RowCommit, RowDecision, } from './types';
 
 const DUPLICATE_IN_FILE = 'Duplicate of an earlier row in the file';
-/**
- * Coded so every importer stops rendering this one sentence in English. Set here rather
- * than by the modules because the runner is what raises it — no module can override the code
- * without overriding `duplicateMessage` too, and none does.
- */
 const DUPLICATE_IN_FILE_CODE = 'duplicateInFile';
 
 export interface PreviewOptions<T extends { row_number: number } = RawRow> {
@@ -31,17 +11,7 @@ export interface PreviewOptions<T extends { row_number: number } = RawRow> {
   duplicateMessage?: string;
 }
 
-/**
- * Dry-run: decide CREATE / UPDATE / ERROR for every row. A row whose key was already seen earlier
- * in the file is flagged ERROR (duplicate) without calling `evaluate`. Pure.
- *
- * Generic over the row type for the same reason {@link runCommit} is — a module whose rows carry
- * nested data (e.g. a member's branch list) previews through this one path.
- *
- * A preview is the ONLY place that sees the whole file at once. A client that commits in chunks
- * loses intra-file duplicate detection (each request dedups only within itself), so previewing the
- * whole file up front is what keeps duplicates catchable before anything is written.
- */
+
 export function runPreview<T extends { row_number: number } = RawRow>(
   rows: T[],
   opts: PreviewOptions<T>,
@@ -57,9 +27,6 @@ export function runPreview<T extends { row_number: number } = RawRow>(
       if (key !== null) seen.add(key);
       decision = opts.evaluate(row);
     }
-    // Enumerated rather than spread: a decision may carry module-private extras (a module may
-    // hand back its parsed row) that have no business on the wire. Anything a client needs must
-    // be listed.
     return {
       ...row,
       status: decision.status,
@@ -87,14 +54,7 @@ export interface CommitOptions<T extends { row_number: number } = RawRow> {
   duplicateMessage?: string;
 }
 
-/**
- * Commit: apply each row in order. Intra-file duplicates are FAILed without calling `apply` (they
- * showed as ERROR in the preview). Sequential so per-row writes stay ordered and independent.
- *
- * Generic over the row type so a module whose rows carry structured (nested) data rather than flat
- * string cells can run through the same orchestration; `RawRow` (the default) satisfies the
- * `{ row_number }` constraint, so existing callers are unchanged.
- */
+
 export async function runCommit<T extends { row_number: number } = RawRow>(
   rows: T[],
   opts: CommitOptions<T>,
