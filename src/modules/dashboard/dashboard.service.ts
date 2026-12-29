@@ -83,9 +83,10 @@ export class DashboardService {
     const today = todayUtc();
     const s = v.scope;
     const pending = has('approvals.read') ? this.pendingFor(organizationId, v) : null;
-    const [branch, businesses, obligations, approvals, payments, audits, complaints, messages] = await Promise.all([
+    const [branch, businesses, returned_projects, obligations, approvals, payments, audits, complaints, messages] = await Promise.all([
       this.repo.branchOf(organizationId, v.userId),
       when(has('projects.read'), () => this.repo.businesses(organizationId, s)),
+      when(has('projects.read'), () => this.returnedProjectFigures(organizationId, s)),
       when(has('obligations.read'), () => this.obligationFigures(organizationId, s, today)),
       when(pending !== null, async () => this.approvalFigures((await pending) ?? [], v)),
       when(has('payments.read'), () => this.paymentFigures(organizationId, s)),
@@ -93,7 +94,12 @@ export class DashboardService {
       when(has('complaints.read'), () => this.complaintFigures(organizationId, s)),
       when(has('messaging.read'), async () => ({ failed: (await this.repo.failedMessages(organizationId, s))._count._all })),
     ]);
-    return { branch, businesses, obligations, approvals, payments, audits, complaints, messages };
+    return { branch, businesses, returned_projects, obligations, approvals, payments, audits, complaints, messages };
+  }
+
+  private async returnedProjectFigures(organizationId: bigint, s: DataScope) {
+    const [count, first] = await this.repo.returnedProjectFigures(organizationId, s);
+    return { count, first_code: first?.code ?? null };
   }
 
   private async obligationFigures(organizationId: bigint, s: DataScope, today: Date): Promise<ObligationFigures> {

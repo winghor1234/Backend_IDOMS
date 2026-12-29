@@ -866,6 +866,7 @@ model Project {
   @@map("project")
 }
 
+
 enum Sector {
   ENERGY // capacity in MW
   MINING // ton / year
@@ -873,6 +874,8 @@ enum Sector {
   AGRICULTURE // hectare
   OTHER
 }
+
+
 
 model ProjectLicense {
   id              BigInt      @id @default(autoincrement())

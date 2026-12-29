@@ -21,9 +21,15 @@ import {
   obligationRepository,
 } from '@/modules/obligations/obligation.repository';
 import {
+  anchoredCycle,
   CANCELLABLE,
-  currentCycle,
+  type CycleAsk,
+  choiceCycle,
   cycleAmount,
+  cycleChoiceOf,
+  type CycleMode,
+  licenceExpiryOf,
+  stopDateOf,
   ESCALATABLE,
   OBJECTABLE,
   isEditable,
@@ -45,6 +51,7 @@ import type {
   ObligationFilters,
   ListObligationsQuery,
   UpdateObligationInput,
+  CycleStartInput,
 } from '@/modules/obligations/obligation.schema';
 import type {
   ObligationDetailView,
@@ -57,6 +64,14 @@ import type {
 } from '@/modules/obligations/obligation.types';
 
 const ENTITY = 'obligation';
+
+const askOf = (c: CycleStartInput | undefined): CycleAsk | undefined =>
+  c ? { mode: c.mode, ...(c.date ? { date: parseDate(c.date) } : {}) } : undefined;
+
+/** A chosen start day may not lie before the business licence starts (section 4). */
+function assertCycleStart(c: { beforeLicence: boolean }) {
+  if (c.beforeLicence) throw new BadRequestError('The cycle start may not be before the business licence starts');
+}
 /** `obligation_document.kind` of an extension request's letter / evidence. */
 const EXTENSION_DOC = 'EXTENSION_REQUEST';
 const LETTER_REQUIRED = 'Attach the signed request letter';
@@ -362,7 +377,8 @@ export class ObligationService {
     if (!(await fileRefs.allExist(organizationId, fileIds))) throw new BadRequestError('File not found — upload it first');
 
     const today = new Date();
-    const terms = await this.termsFor(organizationId, project, input.obligation_type_id, cycleDate);
+    const terms = await this.termsFor(organizationId, project, input.obligation_type_id, cycleDate, askOf(input.cycle_start));
+    assertCycleStart(terms.choice);
     const { type, period } = terms;
     const due = input.due_date ? parseDate(input.due_date) : period.due;
     const amount = input.amount !== undefined ? BigInt(input.amount) : terms.amount;
@@ -387,6 +403,7 @@ export class ObligationService {
         updated_by: userId,
       });
       await repo.addHistory({ obligation_id: o.id, from_status: null, to_status: 'DRAFT', action: 'CREATE', actor_id: userId });
+      await this.saveCycleStart(repo, terms);
       if (fileIds.length) await repo.addDocuments(fileIds.map((file_id) => evidence(organizationId, o.id, file_id, userId)));
       return o.id;
     });
@@ -402,11 +419,18 @@ export class ObligationService {
   }
 
   /** GET /obligations/default-terms — what "ສ້າງພັນທະ" proposes for a project (and which period set the due date). */
-  async defaultTerms(organizationId: bigint, projectId: bigint, typeId?: bigint): Promise<DefaultTermsView> {
+  async defaultTerms(organizationId: bigint, projectId: bigint, typeId?: bigint, asked?: CycleAsk): Promise<DefaultTermsView> {
     const project = await this.repo.findProject(organizationId, projectId);
     if (!project) throw new NotFoundError('Project not found');
-    const t = await this.termsFor(organizationId, project, typeId, new Date());
+    const t = await this.termsFor(organizationId, project, typeId, new Date(), asked, 'APPROVAL');
+    const c = t.choice;
     return {
+      cycle_start:
+        c.first && c.mode && c.anchor
+          ? { mode: c.mode, date: isoDate(c.anchor), min_date: c.minDate ? isoDate(c.minDate) : null, before_licence: c.beforeLicence }
+          : null,
+      anchored: !!c.anchor,
+      stop_date: t.stop ? isoDate(t.stop) : null,
       obligation_type_id: t.type.id,
       period_start: isoDate(t.period.start),
       period_end: isoDate(t.period.end),
@@ -421,19 +445,59 @@ export class ObligationService {
    * amount × the months in that cycle, for the cycle today falls in — with the due date of an
    * active department period when one covers it.
    */
-  private async termsFor(organizationId: bigint, project: { id: bigint; sector: Sector }, typeId: bigint | undefined, today: Date) {
+  private async termsFor(
+    organizationId: bigint,
+    project: { id: bigint; sector: Sector },
+    typeId: bigint | undefined,
+    day: Date,
+    asked?: CycleAsk,
+    fallback: CycleMode | null = null,
+  ) {
     const schedule = await this.repo.findSchedule(project.id);
     const id = typeId ?? schedule?.obligation_type_id;
     const type = id ? await this.repo.findType(organizationId, id) : (await this.repo.listTypes(organizationId))[0];
     if (!type) throw new BadRequestError('No obligation type is configured for this organization');
-    const cycle = currentCycle(today, type.frequency, schedule?.due_day ?? type.default_due_day);
-    const set = await this.periods.dueFor(organizationId, project.sector, type.frequency, cycle.start);
+    const choice = cycleChoiceOf(schedule, type.frequency, asked, fallback, todayUtc());
+    const cycle = choiceCycle(choice, type.frequency, schedule?.due_day ?? type.default_due_day, day);
+    // Department periods follow the calendar; anchored cycles are due when the next one starts.
+    const set = choice.anchor ? null : await this.periods.dueFor(organizationId, project.sector, type.frequency, cycle.start);
     return {
       type,
+      schedule,
+      choice,
       period: set ? { ...cycle, due: set.due } : cycle,
       amount: cycleAmount(schedule?.amount ?? 0n, type.frequency),
       setBy: set?.period ?? null,
+      stop: schedule ? stopDateOf(schedule.end_date, schedule.project.end_date, licenceExpiryOf(schedule.project.licenses)) : null,
     };
+  }
+
+  /** The first obligation saves its ວັນເລີ່ມນັບງວດ on the schedule (fixed for good on approval). */
+  private async saveCycleStart(repo: ObligationRepository, t: Awaited<ReturnType<ObligationService['termsFor']>>) {
+    if (t.schedule && t.choice.first && t.choice.mode && t.choice.anchor) {
+      await repo.setCycleAnchor(t.schedule.id, t.schedule.calc_params, t.choice.mode, t.choice.anchor);
+    }
+  }
+
+  /**
+   * On the last approval of a project's first obligation: the anchor is fixed. "ມື້ອະນຸມັດ" moves the
+   * period to start today (history PERIOD_FROM_APPROVAL); returns the period end that starts the cycles.
+   */
+  private async fixFirstCycle(repo: ObligationRepository, o: ObligationDetailRow, actorId: bigint): Promise<Date> {
+    const schedule = await repo.findSchedule(o.project_id);
+    const choice = cycleChoiceOf(schedule, o.obligation_type.frequency, undefined, null, todayUtc());
+    if (!schedule || !choice.first || !choice.mode || !choice.anchor) return o.period_end;
+    if (choice.mode === 'CUSTOM') {
+      await repo.setCycleAnchor(schedule.id, schedule.calc_params, choice.mode, o.period_start);
+      return o.period_end;
+    }
+    const c = anchoredCycle(choice.anchor, o.obligation_type.frequency, 0);
+    await repo.setCycleAnchor(schedule.id, schedule.calc_params, choice.mode, c.start);
+    if (c.start.getTime() !== o.period_start.getTime()) {
+      await repo.update(o.id, { period_start: c.start, period_end: c.end, due_date: c.due });
+      await this.keepStatus(repo, { id: o.id, status: 'NOTIFIED' }, 'PERIOD_FROM_APPROVAL', actorId, `${isoDate(c.start)} → ${isoDate(c.end)}`);
+    }
+    return c.end;
   }
 
   /** Amount, due date, type, period and note — only while DRAFT / RETURNED. */
@@ -443,15 +507,18 @@ export class ObligationService {
     if (input.obligation_type_id && !(await this.repo.findType(organizationId, input.obligation_type_id))) {
       throw new BadRequestError('Unknown obligation type');
     }
-    const start = input.period_start ? parseDate(input.period_start) : o.period_start;
-    const end = input.period_end ? parseDate(input.period_end) : o.period_end;
+    const terms = input.cycle_start ? await this.cycleStartTerms(organizationId, o, input.cycle_start) : null;
+    const start = terms ? terms.period.start : input.period_start ? parseDate(input.period_start) : o.period_start;
+    const end = terms ? terms.period.end : input.period_end ? parseDate(input.period_end) : o.period_end;
     if (start > end) throw new BadRequestError('The period must end on or after it starts');
+    const due = input.due_date ? parseDate(input.due_date) : terms?.period.due;
+    if (terms) await this.saveCycleStart(this.repo, terms);
 
     const amount = input.amount !== undefined ? BigInt(input.amount) : o.amount;
     await this.repo.update(id, {
       ...(input.obligation_type_id ? { obligation_type_id: input.obligation_type_id } : {}),
       ...(input.note !== undefined ? { note: input.note } : {}),
-      ...(input.due_date ? { due_date: parseDate(input.due_date) } : {}),
+      ...(due ? { due_date: due } : {}),
       period_start: start,
       period_end: end,
       amount,
@@ -467,6 +534,14 @@ export class ObligationService {
       after: input as Record<string, unknown>,
     });
     return this.get(organizationId, id);
+  }
+
+  /** A changed ວັນເລີ່ມນັບງວດ on a draft: allowed only while the project's first obligation is not approved. */
+  private async cycleStartTerms(organizationId: bigint, o: ObligationDetailRow, cycleStart: CycleStartInput) {
+    const terms = await this.termsFor(organizationId, o.project, o.obligation_type_id, o.period_start, askOf(cycleStart));
+    if (!terms.choice.first) throw new ConflictError('The cycle start is fixed once the first obligation is approved');
+    assertCycleStart(terms.choice);
+    return terms;
   }
 
   /** Change status + write the history row, in the caller's transaction. */
@@ -568,8 +643,8 @@ export class ObligationService {
       const now = new Date();
       if (outcome === 'APPROVED') {
         await this.move(repo, o, 'NOTIFIED', 'APPROVE', actor.id, { approved_by: actor.id, approved_at: now, notified_at: now }, comment);
-        // The first approved obligation starts the automatic cycles after its own period.
-        await repo.startSchedule(o.project_id, o.period_end);
+        // The first approved obligation fixes the cycle start and starts the automatic cycles after its own period.
+        await repo.startSchedule(o.project_id, await this.fixFirstCycle(repo, o, actor.id));
         return 'NOTIFIED' as const;
       }
       if (outcome === 'RETURNED') {

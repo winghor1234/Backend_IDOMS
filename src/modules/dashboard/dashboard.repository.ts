@@ -139,6 +139,15 @@ export class DashboardRepository extends BaseRepository {
     });
   }
 
+  /** Registrations sent back for fixing: how many, and the oldest one. */
+  returnedProjectFigures(organizationId: bigint, s: DataScope) {
+    const where = { ...liveProjects(organizationId, s), status: 'RETURNED' as const };
+    return Promise.all([
+      this.db.project.count({ where }),
+      this.db.project.findFirst({ where, orderBy: { updated_at: 'asc' }, select: { code: true } }),
+    ]);
+  }
+
   returnedProjects(organizationId: bigint, s: DataScope) {
     return this.db.project.findMany({
       where: { ...liveProjects(organizationId, s), status: 'RETURNED' },

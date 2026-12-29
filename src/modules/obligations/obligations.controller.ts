@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { dataScopeOf } from '@/modules/branches/branch-scope.middleware';
 import { orgOf, userOf, queryOf } from '@/common/http/auth-context';
+import { parseDate } from '@/common/utils/date-only';
 import { permissionCodesOf } from '@/access';
 import { idOf } from '@/common/http/params';
 import { obligationService } from '@/modules/obligations/obligation.service';
@@ -61,7 +62,8 @@ export const obligationsController = {
   /** GET /obligations/default-terms */
   async defaultTerms(req: Request, res: Response): Promise<void> {
     const q = queryOf<DefaultTermsQuery>(req);
-    res.json(await obligationService.defaultTerms(orgOf(req), q.project_id, q.obligation_type_id));
+    const asked = q.cycle_mode ? { mode: q.cycle_mode, ...(q.cycle_date ? { date: parseDate(q.cycle_date) } : {}) } : undefined;
+    res.json(await obligationService.defaultTerms(orgOf(req), q.project_id, q.obligation_type_id, asked));
   },
 
   /** GET /obligations/:id */

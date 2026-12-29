@@ -31,23 +31,23 @@ const SAMPLES: Sample[] = [
   { code: 'OB-2609-0002', project: 'PRJ-0008', type: 'MONTHLY', amount: 64_000_000, period: ['2026-09-01', '2026-09-30'], due: '2026-10-20', status: 'CLOSED' },
 ];
 
-type Actor = 'tracking' | 'reviewer' | 'approver' | 'finance';
+/** `cashier` records payments, `finance` verifies them — two finance officers (segregation of duties). */
+type Actor = 'tracking' | 'reviewer' | 'approver' | 'cashier' | 'finance';
 type Step = [ObligationStatus | null, ObligationStatus, string, Actor, string | null];
 const CREATED: Step[] = [[null, 'DRAFT', 'CREATE', 'tracking', null]];
 const SUBMITTED: Step[] = [...CREATED, ['DRAFT', 'REVIEW', 'SUBMIT', 'tracking', null]];
 const NOTIFIED: Step[] = [
   ...SUBMITTED,
-  ['REVIEW', 'REVIEW', 'REVIEW', 'reviewer', null],
   ['REVIEW', 'NOTIFIED', 'APPROVE', 'approver', null],
 ];
 const COLLECTING: Step[] = [...NOTIFIED, ['NOTIFIED', 'COLLECTING', 'COLLECT', 'tracking', 'ເກີນກຳນົດ ເຕືອນຄັ້ງທີ 1 ແລ້ວ']];
-const VERIFYING: Step[] = [...NOTIFIED, ['NOTIFIED', 'VERIFYING', 'RECORD_PAYMENT', 'tracking', 'PM · ໂອນທະນາຄານ BCEL']];
+const VERIFYING: Step[] = [...NOTIFIED, ['NOTIFIED', 'VERIFYING', 'RECORD_PAYMENT', 'cashier', 'PM · ໂອນທະນາຄານ BCEL']];
 
 /** The status path a sample walked to reach its status, as history rows. */
 const PATH: Partial<Record<ObligationStatus, Step[]>> = {
   DRAFT: CREATED,
   REVIEW: SUBMITTED,
-  RETURNED: [...SUBMITTED, ['REVIEW', 'RETURNED', 'RETURN', 'reviewer', 'ຍອດບໍ່ກົງກັບສັນຍາ ກະລຸນາກວດຄືນ']],
+  RETURNED: [...SUBMITTED, ['REVIEW', 'RETURNED', 'RETURN', 'approver', 'ຍອດບໍ່ກົງກັບສັນຍາ ກະລຸນາກວດຄືນ']],
   NOTIFIED,
   COLLECTING,
   ESCALATED: [...COLLECTING, ['COLLECTING', 'ESCALATED', 'ESCALATE', 'approver', 'ອະນຸມັດສົ່ງໃບທວງຂັ້ນສູງ']],
@@ -120,7 +120,7 @@ export async function seedObligations(
         verified_by: closed ? actors.finance : null,
         verified_at: closed ? day(i + 10) : null,
         reject_reason: null,
-        created_by: actors.tracking,
+        created_by: actors.cashier,
         deleted_at: null,
       };
       const p = await prisma.payment.upsert({
@@ -128,7 +128,7 @@ export async function seedObligations(
         update: payment,
         create: { organization_id: orgId, code: pmCode, ...payment },
       });
-      await prisma.paymentAllocation.create({ data: { payment_id: p.id, obligation_id: o.id, amount, created_by: actors.tracking } });
+      await prisma.paymentAllocation.create({ data: { payment_id: p.id, obligation_id: o.id, amount, created_by: actors.cashier } });
     }
 
     await prisma.obligationStatusHistory.deleteMany({ where: { obligation_id: o.id } });
@@ -156,7 +156,7 @@ export async function seedObligations(
           entity_type: 'obligation',
           entity_id: o.id,
           status: pending ? 'PENDING' : returned ? 'RETURNED' : 'APPROVED',
-          current_step: pending ? 2 : 3,
+          current_step: 2,
           submitted_by: actors.tracking,
           submitted_at: day(i + 1),
           completed_at: pending ? null : day(i + 2),
@@ -164,11 +164,8 @@ export async function seedObligations(
             create: [
               { step_no: 1, role: 'PROPOSER', department: 'TRACKING', decision: 'APPROVED', actor_id: actors.tracking, decided_at: day(i + 1) },
               pending
-                ? { step_no: 2, role: 'REVIEWER', department: 'INSPECTION' }
-                : { step_no: 2, role: 'REVIEWER', department: 'INSPECTION', decision: returned ? 'RETURNED' : 'APPROVED', actor_id: actors.reviewer, comment: returned ? 'ຍອດບໍ່ກົງກັບສັນຍາ ກະລຸນາກວດຄືນ' : null, decided_at: day(i + 2) },
-              pending || returned
-                ? { step_no: 3, role: 'APPROVER', department: 'INSPECTION' }
-                : { step_no: 3, role: 'APPROVER', department: 'INSPECTION', decision: 'APPROVED', actor_id: actors.approver, decided_at: day(i + 2) },
+                ? { step_no: 2, role: 'APPROVER', department: 'INSPECTION' }
+                : { step_no: 2, role: 'APPROVER', department: 'INSPECTION', decision: returned ? 'RETURNED' : 'APPROVED', actor_id: actors.approver, comment: returned ? 'ຍອດບໍ່ກົງກັບສັນຍາ ກະລຸນາກວດຄືນ' : null, decided_at: day(i + 2) },
             ],
           },
         },

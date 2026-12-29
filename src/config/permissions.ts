@@ -48,10 +48,10 @@ export const INSPECTION_CODES = [
   'projects.manage', // register / edit / submit (ຝ່າຍຕິດຕາມພັນທະ)
   'obligations.read', // obligations (ລາຍການພັນທະ) — read
   'obligations.manage', // create / edit / submit / follow up (ຝ່າຍຕິດຕາມພັນທະ)
-  'obligations.review', // REVIEWER step of an obligation (ຝ່າຍກວດກາ)
+  'obligations.review', // REVIEWER step of a request (none in the built-in chains; custom roles / old requests)
   'obligations.approve', // APPROVER step of an obligation (ຫົວໜ້າ)
   'payments.read', // payments, receipts and the finance page — read
-  'payments.record', // "ບັນທຶກການຊຳລະ" on an obligation (ຝ່າຍຕິດຕາມພັນທະ)
+  'payments.record', // "ບັນທຶກການຊຳລະ" on an obligation (ຝ່າຍການເງິນ — another finance officer verifies)
   'payments.verify', // confirm a payment + receipt, or ask for evidence (ຝ່າຍການເງິນ)
   'certificates.read', // certificates (ໃບຢັ້ງຢືນ) — read
   'certificates.issue', // issue (valid at once) or revoke a certificate (ຫົວໜ້າ, ຝ່າຍການເງິນ)
@@ -66,12 +66,12 @@ export const INSPECTION_CODES = [
   'messaging.manage', // templates, reminder rules and channel settings (administrator)
   'imports.run', // ນຳເຂົ້າ Excel — upload / check / confirm (ຕິດຕາມ, ການເງິນ, admin); each type also needs its own code
   'audits.read', // ກວດສອບ ແລະການປະຕິບັດຕາມ — overview, list, detail, criteria, history (every staff role)
-  'audits.manage', // open / edit / assess / reopen an audit, evidence, close findings (ຝ່າຍກວດກາ, ຫົວໜ້າ)
+  'audits.manage', // open / edit / assess / reopen an audit, evidence, close findings (ຜູ້ກວດສອບ, ຫົວໜ້າ)
   'audits.criteria', // the criteria library and verdict thresholds (administrator)
   'complaints.read', // ຄຳຮ້ອງທຸກ — overview, list, detail, report (every staff role but finance)
   'complaints.manage', // record / edit / receive / review / link / close; sees anonymous complainants (ເຈົ້າໜ້າທີ່ຮັບຄຳຮ້ອງ)
-  'complaints.assign', // assign an officer, reject (ຮັບຄຳຮ້ອງ, ຝ່າຍກວດກາ, ຫົວໜ້າ)
-  'complaints.work', // investigate: start, entries, resolve — as the assigned officer (ຮັບຄຳຮ້ອງ, ຝ່າຍກວດກາ)
+  'complaints.assign', // assign an officer, reject (ຮັບຄຳຮ້ອງ, ຜູ້ກວດສອບ, ຫົວໜ້າ)
+  'complaints.work', // investigate: start, entries, resolve — as the assigned officer (ຮັບຄຳຮ້ອງ, ຜູ້ກວດສອບ)
 ];
 
 const CATALOG = definePermissionCatalog({
@@ -94,6 +94,9 @@ const MEMBER_GRANTS = [
   // scopes every row to (org, user), so this is the member's own inbox only.
   'platform.notifications.read',
 ];
+
+/** A renamed system role: the seed finds the existing row by its old name and renames it (roles match by NAME). */
+export const FORMER_ROLE_NAMES: Record<string, string[]> = { ຜູ້ກວດສອບ: ['ຝ່າຍກວດກາ'] };
 
 export const SYSTEM_ROLES: RoleSeed[] = [
   {
@@ -121,7 +124,6 @@ export const SYSTEM_ROLES: RoleSeed[] = [
       'obligations.read',
       'obligations.manage',
       'payments.read',
-      'payments.record',
       'certificates.read',
       'reports.read',
       'approvals.read',
@@ -132,18 +134,17 @@ export const SYSTEM_ROLES: RoleSeed[] = [
       'complaints.read',
     ],
   },
-  // Reviewer (step 2) and approver (step 3) are separate roles (ANALYSIS-v2 §2): the inspector
-  // checks the data and may return it; only the head approves.
+  // ຜູ້ກວດສອບ (the design's auditor): site audits and complaint investigations. Approval requests are
+  // checked and decided by ຫົວໜ້າ alone (user 2026-12-28 — the review step was removed).
   {
     id: 'role_inspection',
-    name: 'ຝ່າຍກວດກາ',
-    description: 'Inspection: checks obligations, escalations and objections (REVIEWER step); may return them.',
+    name: 'ຜູ້ກວດສອບ',
+    description: 'Auditor: opens and assesses audits, investigates complaints.',
     grants: [
       ...MEMBER_GRANTS,
       'platform.files.upload',
       'projects.read',
       'obligations.read',
-      'obligations.review',
       'certificates.read',
       'reports.read',
       'approvals.read',
@@ -180,12 +181,15 @@ export const SYSTEM_ROLES: RoleSeed[] = [
   {
     id: 'role_finance',
     name: 'ຝ່າຍການເງິນ',
-    description: 'Finance: verifies payments (receipt) — which closes the obligation — and issues certificates.',
+    description: 'Finance: records payments (with the slip); ANOTHER finance officer verifies them (receipt), which closes the obligation; issues certificates.',
     grants: [
       ...MEMBER_GRANTS,
+      'platform.files.upload',
       'projects.read',
       'obligations.read',
       'payments.read',
+      // Recording and verifying are both finance (user 2026-12-28); the verifier is never the recorder.
+      'payments.record',
       'payments.verify',
       'certificates.read',
       'certificates.issue',

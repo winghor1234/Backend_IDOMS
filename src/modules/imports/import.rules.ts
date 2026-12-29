@@ -39,6 +39,7 @@ export const ERROR_CODES = [
   'DUE_BEFORE_START',
   'NO_AMOUNT',
   'OTHER_BRANCH',
+  'ANCHORED_CYCLES',
 ] as const;
 export type ImportErrorCode = (typeof ERROR_CODES)[number];
 

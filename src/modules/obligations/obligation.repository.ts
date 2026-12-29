@@ -111,11 +111,20 @@ const CYCLE_SCHEDULE = {
   frequency: true,
   amount: true,
   due_day: true,
+  start_date: true,
   end_date: true,
   last_generated_to: true,
   calc_params: true,
   obligation_type: { select: { default_due_day: true } },
-  project: { select: { status: true, sector: true, company: { select: { name: true } } } },
+  project: {
+    select: {
+      status: true,
+      sector: true,
+      end_date: true,
+      company: { select: { name: true } },
+      licenses: { where: { deleted_at: null }, select: { type: true, issued_date: true, expiry_date: true } },
+    },
+  },
 } satisfies Prisma.ObligationScheduleSelect;
 
 export type CycleSchedule = Prisma.ObligationScheduleGetPayload<{ select: typeof CYCLE_SCHEDULE }>;
@@ -275,7 +284,31 @@ export class ObligationRepository extends BaseRepository {
     return this.db.obligationSchedule.findFirst({
       where: { project_id: projectId, deleted_at: null },
       orderBy: { id: 'asc' },
-      select: { id: true, obligation_type_id: true, amount: true, due_day: true },
+      select: {
+        id: true,
+        obligation_type_id: true,
+        amount: true,
+        due_day: true,
+        start_date: true,
+        end_date: true,
+        last_generated_to: true,
+        calc_params: true,
+        project: {
+          select: {
+            end_date: true,
+            licenses: { where: { deleted_at: null }, select: { type: true, issued_date: true, expiry_date: true } },
+          },
+        },
+      },
+    });
+  }
+
+  /** Save the schedule's ວັນເລີ່ມນັບງວດ: the mode in `calc_params`, the anchor day in `start_date`. */
+  setCycleAnchor(scheduleId: bigint, calcParams: unknown, mode: string, anchor: Date) {
+    const params = calcParams && typeof calcParams === 'object' ? (calcParams as Record<string, unknown>) : {};
+    return this.db.obligationSchedule.update({
+      where: { id: scheduleId },
+      data: { calc_params: { ...params, cycle_anchor: mode } as Prisma.InputJsonValue, start_date: anchor },
     });
   }
 
@@ -301,7 +334,8 @@ export class ObligationRepository extends BaseRepository {
         is_active: true,
         deleted_at: null,
         frequency: { not: 'ONE_TIME' },
-        last_generated_to: { not: null, lt: today },
+        // lte: an anchored cycle ends on the day the next one starts
+        last_generated_to: { not: null, lte: today },
         project: { status: 'ACTIVE', deleted_at: null },
       },
       select: CYCLE_SCHEDULE,

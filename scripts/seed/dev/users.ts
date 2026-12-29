@@ -68,17 +68,19 @@ const FLAGSHIP_STAFF: DemoUserSeed[] = range(16).map((i) => {
 export const DEMO_USERS: DemoUserSeed[] = [...ROLE_LOGINS, ...FLAGSHIP_STAFF];
 
 /**
- * One login per role (ລະບົບຕິດຕາມພັນທະ): tracking, inspector (REVIEWER), head (APPROVER),
+ * One login per role (ລະບົບຕິດຕາມພັນທະ): tracking, auditor (ຜູ້ກວດສອບ), head (APPROVER — decides every request),
  * finance, executive and complaint desk. Kept out of `DEMO_USERS` for the same index-stability reason as the
  * username-only login — new logins are APPENDED so existing staff ids/barcodes stay put.
  */
 const DEPARTMENT_LOGINS: SeedLogin[] = [
   { key: 'user_demo_tracking', email: 'tracking@demo.test', username: 'tracking.demo', name: 'ສົມໃຈ ພົມມະວົງ (Somchai — ຕິດຕາມພັນທະ)', roleSlug: 'role_tracking', avatar: 'profiles/profile-male1.avif' },
-  { key: 'user_demo_inspection', email: 'inspection@demo.test', username: 'inspection.demo', name: 'ວິໄລ ສີສະຫວາດ (Vilay — ກວດກາ)', roleSlug: 'role_inspection', avatar: 'profiles/profile-female1.avif' },
+  { key: 'user_demo_inspection', email: 'inspection@demo.test', username: 'inspection.demo', name: 'ວິໄລ ສີສະຫວາດ (Vilay — ຜູ້ກວດສອບ)', roleSlug: 'role_inspection', avatar: 'profiles/profile-female1.avif' },
   { key: 'user_demo_inspection2', email: 'inspection2@demo.test', username: 'inspection2.demo', name: 'ບົວພັນ ແກ້ວມະນີ (Bouaphanh — ຫົວໜ້າ)', roleSlug: 'role_head', avatar: 'profiles/profile-male2.avif' },
   { key: 'user_demo_finance', email: 'finance@demo.test', username: 'finance.demo', name: 'ສົມສະຫວັນ ວົງດາລາ (Somsavanh — ການເງິນ)', roleSlug: 'role_finance', avatar: 'profiles/profile-female2.avif' },
   { key: 'user_demo_executive', email: 'executive@demo.test', username: 'executive.demo', name: 'ພອນສະຫວັນ ອິນທະວົງ (Phonesavanh — ຜູ້ບໍລິຫານ)', roleSlug: 'role_executive', avatar: 'profiles/profile-male1.avif' },
   { key: 'user_demo_complaint', email: 'complaint@demo.test', username: 'complaint.demo', name: 'ມະນີວອນ ສຸລິຍະ (Manivone — ຮັບຄຳຮ້ອງ)', roleSlug: 'role_complaint', avatar: 'profiles/profile-female1.avif' },
+  // Records payments; finance@ verifies them (the recorder may not verify its own).
+  { key: 'user_demo_finance2', email: 'finance2@demo.test', username: 'finance2.demo', name: 'ຄຳແພງ ສີລາວົງ (Khamphaeng — ການເງິນ ບັນທຶກ)', roleSlug: 'role_finance', avatar: 'profiles/profile-male2.avif' },
 ];
 
 /** Every flagship account the seed creates. */

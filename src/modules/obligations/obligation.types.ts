@@ -145,6 +145,12 @@ export interface ObligationTypeView {
 
 /** What "ສ້າງພັນທະ" proposes: the cycle today falls in, its amount and due date. */
 export interface DefaultTermsView {
+  /** ວັນເລີ່ມນັບງວດ — offered only for a project's first obligation (null = already fixed / calendar). */
+  cycle_start: { mode: 'APPROVAL' | 'CUSTOM'; date: string; min_date: string | null; before_licence: boolean } | null;
+  /** Cycles are counted from an anchor day (they end on the day the next starts, which is the due date). */
+  anchored: boolean;
+  /** Automatic cycles stop here: the business licence expiry or the project end (null = no stop). */
+  stop_date: string | null;
   obligation_type_id: bigint;
   period_start: string;
   period_end: string;

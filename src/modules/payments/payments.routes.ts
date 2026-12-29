@@ -18,7 +18,7 @@ import {
 /**
  * Mounted at /api/v1/payments — ການເງິນ (ກວດການຊຳລະ → ປິດພັນທະ).
  *   read:    payments.read
- *   record:  payments.record (ຕິດຕາມພັນທະ) — payable obligations, the reference check, resend a slip
+ *   record:  payments.record (ຝ່າຍການເງິນ) — payable obligations, the reference check, resend a slip
  *   verify:  payments.verify (ຝ່າຍການເງິນ) — confirm + receipt, ask for more evidence, or reject
  * Recording a payment lives on the obligation: POST /obligations/:id/payment (payments.record).
  */

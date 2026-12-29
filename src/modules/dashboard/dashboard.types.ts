@@ -73,6 +73,8 @@ export interface DashboardSummary {
   branch: string | null;
   /** Registered businesses (any status but deleted); 0 = the empty dashboard. */
   businesses: number | null;
+  /** Registrations sent back for fixing (RETURNED projects). */
+  returned_projects: { count: number; first_code: string | null } | null;
   obligations: ObligationFigures | null;
   approvals: ApprovalFigures | null;
   payments: PaymentFigures | null;

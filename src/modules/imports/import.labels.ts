@@ -32,6 +32,7 @@ export const ERROR_LO: Record<ImportErrorCode, string> = {
   DUE_BEFORE_START: 'ກຳນົດສົ່ງກ່ອນວັນເລີ່ມ',
   NO_AMOUNT: 'ໜ່ວຍທຸລະກິດຍັງບໍ່ໄດ້ກຳນົດຍອດພັນທະ',
   OTHER_BRANCH: 'ໜ່ວຍທຸລະກິດນີ້ຢູ່ສາຂາອື່ນ',
+  ANCHORED_CYCLES: 'ໂຄງການນີ້ນັບງວດຕາມວັນເລີ່ມ, ບໍ່ແມ່ນຮອບຕາມປະຕິທິນ',
 };
 
 /** Format notes of the template's second sheet. */

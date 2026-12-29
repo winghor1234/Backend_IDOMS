@@ -148,7 +148,7 @@ describe('permission catalog integrity', () => {
       'Owner',
       'Admin',
       'ຝ່າຍຕິດຕາມພັນທະ',
-      'ຝ່າຍກວດກາ',
+      'ຜູ້ກວດສອບ',
       'ຫົວໜ້າ (ຜູ້ອະນຸມັດ)',
       'ຝ່າຍການເງິນ',
       'ຜູ້ບໍລິຫານ',
@@ -162,6 +162,11 @@ describe('permission catalog integrity', () => {
       return g === 'ALL' || !g ? [] : g;
     };
     expect(grants('role_inspection')).not.toContain('obligations.approve');
+    // ຫົວໜ້າ decides every request alone; ຜູ້ກວດສອບ only audits (user 2026-12-28).
+    expect(grants('role_inspection')).not.toContain('obligations.review');
+    // ຝ່າຍການເງິນ records AND verifies (another officer verifies — payment.service); tracking no longer records.
+    expect(grants('role_tracking')).not.toContain('payments.record');
+    expect(grants('role_finance')).toEqual(expect.arrayContaining(['payments.record', 'payments.verify', 'platform.files.upload']));
     expect(grants('role_head')).not.toContain('obligations.review');
     expect(grants('role_executive').filter((c) => !c.endsWith('.read') && !c.startsWith('platform.'))).toEqual([]);
   });

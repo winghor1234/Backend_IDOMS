@@ -7,29 +7,26 @@ export interface StepRule {
 }
 
 /**
- * Default approval chains: proposer (tracking) → reviewer (inspection) → approver (head).
+ * Default approval chains: proposer (tracking) → approver (ຫົວໜ້າ), who checks and decides in one step
+ * (user 2026-12-28: there is no separate ຝ່າຍກວດກາ review step any more).
  * An org may override a chain with `ApprovalRule` rows. Step 1 is decided by the submitter.
  */
 export const DEFAULT_RULES: Partial<Record<ApprovalType, StepRule[]>> = {
   PROJECT_REGISTER: [
     { step_no: 1, role: 'PROPOSER', department: 'TRACKING' },
-    { step_no: 2, role: 'REVIEWER', department: 'INSPECTION' },
-    { step_no: 3, role: 'APPROVER', department: 'INSPECTION' },
+    { step_no: 2, role: 'APPROVER', department: 'INSPECTION' },
   ],
   OBLIGATION_ISSUE: [
     { step_no: 1, role: 'PROPOSER', department: 'TRACKING' },
-    { step_no: 2, role: 'REVIEWER', department: 'INSPECTION' },
-    { step_no: 3, role: 'APPROVER', department: 'INSPECTION' },
+    { step_no: 2, role: 'APPROVER', department: 'INSPECTION' },
   ],
   OBJECTION: [
     { step_no: 1, role: 'PROPOSER', department: 'TRACKING' },
-    { step_no: 2, role: 'REVIEWER', department: 'INSPECTION' },
-    { step_no: 3, role: 'APPROVER', department: 'INSPECTION' },
+    { step_no: 2, role: 'APPROVER', department: 'INSPECTION' },
   ],
   ESCALATION: [
     { step_no: 1, role: 'PROPOSER', department: 'TRACKING' },
-    { step_no: 2, role: 'REVIEWER', department: 'INSPECTION' },
-    { step_no: 3, role: 'APPROVER', department: 'INSPECTION' },
+    { step_no: 2, role: 'APPROVER', department: 'INSPECTION' },
   ],
 };
 

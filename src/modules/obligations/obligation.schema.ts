@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { zIdCsv } from '@/common/validation/id-list';
 import { zId, zIdOptional } from '@/common/validation/id-schema';
 import { SECTORS } from '@/modules/projects/project.schema';
-import { EXTENSION_TYPES, INSTALLMENT_PARTS } from '@/modules/obligations/obligation.rules';
+import { CYCLE_MODES, EXTENSION_TYPES, INSTALLMENT_PARTS } from '@/modules/obligations/obligation.rules';
 import { paginationQuery } from '@/common/utils/pagination';
 import { sortQuery } from '@/common/utils/sorting';
 
@@ -69,7 +69,13 @@ export const exportObligationsQuery = z.object({
 export const obligationIdParam = z.object({ id: zId() });
 
 /** "ສ້າງພັນທະ" — a DRAFT for an ACTIVE project. Omitted fields get the type's defaults. */
+/** ວັນເລີ່ມນັບງວດ of a project's FIRST obligation: its approval day, or a chosen day. */
+const cycleStart = z
+  .object({ mode: z.enum(CYCLE_MODES), date: date.optional() })
+  .refine((v) => v.mode !== 'CUSTOM' || !!v.date, { message: 'Choose the start day', path: ['date'] });
+
 export const createObligationSchema = z.object({
+  cycle_start: cycleStart.optional(),
   project_id: zId(),
   obligation_type_id: zIdOptional(),
   amount: amount.optional(),
@@ -81,6 +87,7 @@ export const createObligationSchema = z.object({
 
 export const updateObligationSchema = z
   .object({
+    cycle_start: cycleStart.optional(),
     obligation_type_id: zIdOptional(),
     amount: amount.optional(),
     period_start: date.optional(),
@@ -169,5 +176,11 @@ export type CreateObligationInput = z.infer<typeof createObligationSchema>;
 export type UpdateObligationInput = z.infer<typeof updateObligationSchema>;
 
 /** GET /obligations/default-terms — the form's defaults for a project (and an optional type). */
-export const defaultTermsQuery = z.object({ project_id: zId(), obligation_type_id: zIdOptional() });
+export const defaultTermsQuery = z.object({
+  project_id: zId(),
+  obligation_type_id: zIdOptional(),
+  cycle_mode: z.enum(CYCLE_MODES).optional(),
+  cycle_date: date.optional(),
+});
+export type CycleStartInput = z.infer<typeof cycleStart>;
 export type DefaultTermsQuery = z.infer<typeof defaultTermsQuery>;

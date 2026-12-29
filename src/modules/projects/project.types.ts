@@ -85,6 +85,12 @@ export interface ProjectScheduleView {
   auto_generate: boolean;
   /** The next automatic cycle's first day; null until the first obligation is approved. */
   next_cycle_start: string | null;
+  /** ວັນເລີ່ມນັບງວດ, fixed by the first approved obligation (null = calendar cycles / not started). */
+  cycle_start: { mode: 'APPROVAL' | 'CUSTOM'; date: string } | null;
+  /** Automatic cycles stop before this day: the business licence expiry or the project end. */
+  stop: { date: string; reason: 'LICENSE' | 'PROJECT_END' } | null;
+  /** The next cycle would start on / after the stop: nothing more is created until it moves. */
+  stopped: boolean;
 }
 
 export interface ProjectDetailView {

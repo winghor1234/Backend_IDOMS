@@ -49,12 +49,22 @@ describe('payment rules', () => {
 });
 
 describe('prepayment rules', () => {
+  const project = (over: Partial<PrepaySchedule['project']> = {}): PrepaySchedule['project'] => ({
+    status: 'ACTIVE',
+    end_date: null,
+    licenses: [],
+    ...over,
+  });
   const schedule = (over: Partial<PrepaySchedule> = {}): PrepaySchedule => ({
     frequency: 'MONTHLY',
     amount: 5_000_000n,
+    due_day: 15,
+    start_date: d('2026-01-01'),
     last_generated_to: d('2026-12-31'),
     end_date: null,
-    project: { status: 'ACTIVE' },
+    calc_params: {},
+    obligation_type: { default_due_day: 15 },
+    project: project(),
     ...over,
   });
 
@@ -75,7 +85,7 @@ describe('prepayment rules', () => {
 
   it('offers nothing when later cycles exist, the project is not active, or there is no amount', () => {
     expect(prepayOptions({ start: d('2026-11-01'), end: d('2026-11-30') }, schedule())).toEqual([]);
-    expect(prepayOptions(dec, schedule({ project: { status: 'SUSPENDED' } }))).toEqual([]);
+    expect(prepayOptions(dec, schedule({ project: project({ status: 'SUSPENDED' }) }))).toEqual([]);
     expect(prepayOptions(dec, schedule({ amount: 0n }))).toEqual([]);
     expect(prepayOptions(dec, null)).toEqual([]);
   });
@@ -89,6 +99,20 @@ describe('prepayment rules', () => {
     const q4 = { start: d('2026-10-01'), end: d('2026-12-31') };
     expect(prepayOptions(q4, schedule({ frequency: 'QUARTERLY' }))).toEqual([6, 12]);
     expect(prepayOptions({ start: d('2026-01-01'), end: d('2026-12-31') }, schedule({ frequency: 'YEARLY' }))).toEqual([]);
+  });
+
+  it('stops at the business licence expiry', () => {
+    const licenses = [{ type: 'BUSINESS_LICENSE', issued_date: d('2026-01-01'), expiry_date: d('2027-06-30') }];
+    expect(prepayOptions(dec, schedule({ project: project({ licenses }) }))).toEqual([6]);
+  });
+
+  it('counts anchored cycles from the anchor day (26 Dec → 26 Jan …)', () => {
+    const anchored = schedule({ calc_params: { cycle_anchor: 'APPROVAL' }, start_date: d('2026-12-26'), last_generated_to: d('2027-01-26') });
+    const first = { start: d('2026-12-26'), end: d('2027-01-26') };
+    expect(prepayOptions(first, anchored)).toEqual([6, 12]);
+    // 6 months buys cycles up to the one starting 26 May 2027
+    expect(prepayOptions(first, { ...anchored, project: project({ end_date: d('2027-05-26') }) })).toEqual([]);
+    expect(prepayOptions(first, { ...anchored, project: project({ end_date: d('2027-05-27') }) })).toEqual([6]);
   });
 
   it('offers nothing when the obligation is not one whole cycle of the schedule', () => {

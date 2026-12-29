@@ -98,6 +98,7 @@ async function main(): Promise<void> {
       tracking: need('tracking@demo.test'),
       reviewer: need('inspection@demo.test'),
       approver: need('inspection2@demo.test'),
+      cashier: need('finance2@demo.test'),
       finance: need('finance@demo.test'),
     };
     await seedInspection(prisma, demoOrg.orgId, actors);

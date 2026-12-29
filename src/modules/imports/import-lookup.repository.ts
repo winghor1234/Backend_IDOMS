@@ -33,6 +33,7 @@ export type ObligationHit = Prisma.ObligationGetPayload<{ select: typeof obligat
 const scheduleSelect = {
   project_id: true,
   amount: true,
+  calc_params: true,
   obligation_type: { select: { id: true, frequency: true } },
 } satisfies Prisma.ObligationScheduleSelect;
 export type ScheduleHit = Prisma.ObligationScheduleGetPayload<{ select: typeof scheduleSelect }>;

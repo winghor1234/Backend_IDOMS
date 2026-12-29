@@ -15,7 +15,7 @@ import {
   type RowError,
 } from '@/modules/imports/import.rules';
 import { bad, type Checked, type Data, dataOf, type ImportHandler, markRepeats, otherBranch } from '@/modules/imports/handlers/handler';
-import { cycleAmount } from '@/modules/obligations/obligation.rules';
+import { cycleAmount, cycleModeOf } from '@/modules/obligations/obligation.rules';
 import { obligationService } from '@/modules/obligations/obligation.service';
 
 /**
@@ -98,7 +98,9 @@ export const roundHandler: ImportHandler<RoundValue> = {
       if (project && (!schedule || cycleAmount(schedule.amount, schedule.obligation_type.frequency) <= 0n)) {
         errors.push({ field: 'tin', code: 'NO_AMOUNT' });
       }
-      if (schedule && cycle && year) errors.push(...periodErrors(data, cycle, year, schedule.obligation_type.frequency));
+      // Cycles counted from an anchor day (ວັນເລີ່ມນັບງວດ) are not calendar Q1–Q4 / M1–M12 rounds.
+      if (schedule && cycleModeOf(schedule.calc_params)) errors.push({ field: 'cycle', code: 'ANCHORED_CYCLES' });
+      else if (schedule && cycle && year) errors.push(...periodErrors(data, cycle, year, schedule.obligation_type.frequency));
       const start = cycle && year ? cycleRange(year, cycle).start : null;
       if (due && start && due < start) errors.push({ field: 'due', code: 'DUE_BEFORE_START' });
       return { errors, company, project, schedule, cycle, year, start, due };

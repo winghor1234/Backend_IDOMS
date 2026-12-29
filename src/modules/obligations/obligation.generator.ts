@@ -6,7 +6,7 @@ import { notifyUsers } from '@/modules/notifications/notification.service';
 import { emitDataChanged } from '@/common/realtime/data-changed';
 import { type CycleSchedule, type ObligationRepository, obligationRepository } from '@/modules/obligations/obligation.repository';
 import { type ObligationCycleService, obligationCycleService } from '@/modules/obligations/obligation-cycle.service';
-import { cycleAmount, dayAfter } from '@/modules/obligations/obligation.rules';
+import { cycleAmount, scheduleStopOf, startsBeforeStop } from '@/modules/obligations/obligation.rules';
 import { type StaffRepository, staffRepository } from '@/common/people/staff.repository';
 
 const AUTO = { action: 'AUTO_CREATE', actorId: null } as const;
@@ -43,8 +43,11 @@ export class ObligationGenerator {
     if (cycleAmount(s.amount, s.frequency) <= 0n || !s.last_generated_to) return 0;
     let last = s.last_generated_to;
     let created = 0;
-    for (let start = dayAfter(last); start <= today && (!s.end_date || start <= s.end_date); start = dayAfter(last)) {
+    const stop = scheduleStopOf(s);
+    for (;;) {
       const cycle = await this.cycles.after(s, last);
+      // Not begun yet, or past the business licence expiry / project end (renewing it resumes the catch-up).
+      if (cycle.start > today || !startsBeforeStop(cycle.start, stop)) break;
       const from = last;
       const ob = await withTransaction((tx) => this.cycles.create(tx, s, from, cycle, AUTO, now));
       if (!ob) break; // another run is on this schedule
@@ -76,8 +79,10 @@ export class ObligationGenerator {
 export const obligationGenerator = new ObligationGenerator();
 
 /** Hourly, so a new cycle is created within an hour of midnight whatever the boot time. */
-const INTERVAL_MS = 60 * 60_000;
-const FIRST_RUN_MS = 45_000;
+const INTERVAL_MS = 60_000;
+const FIRST_RUN_MS = 10_000;
+// const INTERVAL_MS = 60 * 60_000;
+// const FIRST_RUN_MS = 45_000;
 
 /** Start the timer (`unref`: never holds the process open on shutdown). */
 export function startObligationGenerator(): NodeJS.Timeout {

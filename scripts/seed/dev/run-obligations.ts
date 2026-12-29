@@ -13,6 +13,7 @@ async function main() {
       tracking: await id('tracking@demo.test'),
       reviewer: await id('inspection@demo.test'),
       approver: await id('inspection2@demo.test'),
+      cashier: await id('finance2@demo.test'),
       finance: await id('finance@demo.test'),
     });
   } finally {

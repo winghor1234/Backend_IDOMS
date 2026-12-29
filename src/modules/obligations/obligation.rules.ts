@@ -83,6 +83,165 @@ export function currentCycle(today: Date, frequency: Frequency, dueDay: number):
   return cycleFrom(new Date(Date.UTC(today.getUTCFullYear(), firstMonth, 1)), frequency, dueDay);
 }
 
+/* ວັນເລີ່ມນັບງວດ (user 2026-12-28): a schedule counts its cycles either by the calendar (older
+   schedules) or from an anchor day — the day the first obligation was approved, or a day staff chose. */
+
+/** How the first obligation fixes the anchor: on its approval day, or on a chosen day. */
+export const CYCLE_MODES = ['APPROVAL', 'CUSTOM'] as const;
+export type CycleMode = (typeof CYCLE_MODES)[number];
+
+/** The mode saved on the schedule (`calc_params.cycle_anchor`); null = calendar cycles. */
+export function cycleModeOf(calcParams: unknown): CycleMode | null {
+  const v = calcParams && typeof calcParams === 'object' ? (calcParams as Record<string, unknown>).cycle_anchor : null;
+  return CYCLE_MODES.includes(v as CycleMode) ? (v as CycleMode) : null;
+}
+
+/** `anchor` + `months`, keeping the anchor's day (31 Jan + 1 → 28 Feb, + 2 → 31 Mar). */
+export function addMonthsKeepDay(anchor: Date, months: number): Date {
+  const y = anchor.getUTCFullYear();
+  const m = anchor.getUTCMonth() + months;
+  const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m, Math.min(anchor.getUTCDate(), last)));
+}
+
+/**
+ * Cycle `n` (0 = the first) counted from `anchor`: 26 Dec → 26 Jan for a monthly one. It ends on the
+ * day the next one starts, and that day is also its due date.
+ */
+export function anchoredCycle(anchor: Date, frequency: Frequency, n: number): Cycle {
+  const months = CYCLE_MONTHS[frequency];
+  const end = addMonthsKeepDay(anchor, (n + 1) * months);
+  return { start: addMonthsKeepDay(anchor, n * months), end, due: end };
+}
+
+/** Index of the anchored cycle that `day` falls in (0 before the anchor). */
+function anchoredIndex(anchor: Date, frequency: Frequency, day: Date): number {
+  const months = CYCLE_MONTHS[frequency];
+  const whole = (day.getUTCFullYear() - anchor.getUTCFullYear()) * 12 + day.getUTCMonth() - anchor.getUTCMonth();
+  let n = Math.max(0, Math.floor(whole / months));
+  while (n > 0 && addMonthsKeepDay(anchor, n * months) > day) n--;
+  while (addMonthsKeepDay(anchor, (n + 1) * months) <= day) n++;
+  return n;
+}
+
+/** How a schedule counts its cycles: `anchor` null = calendar month / quarter / year. */
+export interface CycleRule {
+  frequency: Frequency;
+  anchor: Date | null;
+  /** Calendar cycles only: the due day of the month after the cycle. */
+  dueDay: number;
+}
+
+/** The cycle `day` falls in. */
+export const cycleOn = (r: CycleRule, day: Date): Cycle =>
+  r.anchor ? anchoredCycle(r.anchor, r.frequency, anchoredIndex(r.anchor, r.frequency, day)) : currentCycle(day, r.frequency, r.dueDay);
+
+/** The cycle after the one that ended on `last` (the schedule's watermark). */
+export const nextCycle = (r: CycleRule, last: Date): Cycle =>
+  r.anchor ? cycleOn(r, last) : cycleFrom(dayAfter(last), r.frequency, r.dueDay);
+
+/** The watermark that makes `cycle` the next one to create (anchored cycles end where the next starts). */
+export const watermarkBefore = (r: CycleRule, cycle: Cycle): Date =>
+  r.anchor ? cycle.start : new Date(cycle.start.getTime() - 86_400_000);
+
+/** The period is exactly one cycle of the rule (prepayment counts whole cycles). */
+export function isWholeCycle(r: CycleRule, period: { start: Date; end: Date }): boolean {
+  const c = cycleOn(r, period.start);
+  return c.start.getTime() === period.start.getTime() && c.end.getTime() === period.end.getTime();
+}
+
+/** When automatic cycles stop: the earliest of the business licence expiry and the project / schedule end. */
+export function stopDateOf(...dates: (Date | null | undefined)[]): Date | null {
+  const set = dates.filter((d): d is Date => d instanceof Date);
+  return set.length ? new Date(Math.min(...set.map((d) => d.getTime()))) : null;
+}
+
+/** A cycle is created only when it starts before the stop date. */
+export const startsBeforeStop = (start: Date, stop: Date | null): boolean => !stop || start < stop;
+
+/** The latest expiry of the project's business licences (renewals add or extend one); null = none set. */
+export function licenceExpiryOf(licences: readonly { type: string; expiry_date: Date | null }[]): Date | null {
+  const dates = licences.filter((l) => l.type === 'BUSINESS_LICENSE' && l.expiry_date).map((l) => (l.expiry_date as Date).getTime());
+  return dates.length ? new Date(Math.max(...dates)) : null;
+}
+
+/** The earliest start of the project's business licences — a chosen anchor may not lie before it. */
+export function licenceStartOf(licences: readonly { type: string; issued_date: Date | null }[]): Date | null {
+  const dates = licences.filter((l) => l.type === 'BUSINESS_LICENSE' && l.issued_date).map((l) => (l.issued_date as Date).getTime());
+  return dates.length ? new Date(Math.min(...dates)) : null;
+}
+
+/** What a schedule row needs to say how it counts cycles and when it stops. */
+export interface ScheduleCycles {
+  frequency: Frequency;
+  due_day: number | null;
+  start_date: Date;
+  end_date: Date | null;
+  last_generated_to: Date | null;
+  calc_params: unknown;
+  obligation_type: { default_due_day: number };
+  project: { end_date: Date | null; licenses: readonly { type: string; issued_date: Date | null; expiry_date: Date | null }[] };
+}
+
+/** The rule of a STARTED schedule: anchored ones keep their anchor in `start_date` (set on the first approval). */
+export const ruleOf = (s: ScheduleCycles): CycleRule => ({
+  frequency: s.frequency,
+  anchor: cycleModeOf(s.calc_params) && s.last_generated_to ? s.start_date : null,
+  dueDay: s.due_day ?? s.obligation_type.default_due_day,
+});
+
+/** The schedule's stop date (see `stopDateOf`). */
+export const scheduleStopOf = (s: ScheduleCycles): Date | null =>
+  stopDateOf(s.end_date, s.project.end_date, licenceExpiryOf(s.project.licenses));
+
+/** What the form asked for: a mode, and the day for CUSTOM. */
+export interface CycleAsk {
+  mode: CycleMode;
+  date?: Date;
+}
+
+/** How the next obligation of a project counts its period (see `cycleChoiceOf`). */
+export interface CycleChoice {
+  /** The schedule has no approved obligation yet: this one fixes the anchor (the form offers the choice). */
+  first: boolean;
+  mode: CycleMode | null;
+  /** null = calendar cycles. */
+  anchor: Date | null;
+  /** The earliest day a chosen anchor may be (the business licence start). */
+  minDate: Date | null;
+  beforeLicence: boolean;
+}
+
+/**
+ * The anchor for a project's next obligation. Before the first approval the asked (or saved) mode
+ * decides — APPROVAL proposes today and is fixed when the head approves, CUSTOM uses the chosen
+ * day; once started, the schedule's own rule applies. `fallback` = the mode when nothing was asked
+ * or saved (the form proposes APPROVAL; the API and the Excel import keep calendar cycles).
+ */
+export function cycleChoiceOf(
+  s: Omit<ScheduleCycles, 'frequency' | 'due_day' | 'obligation_type'> | null,
+  frequency: Frequency,
+  asked: CycleAsk | undefined,
+  fallback: CycleMode | null,
+  today: Date,
+): CycleChoice {
+  const saved = s ? cycleModeOf(s.calc_params) : null;
+  const first = !!s && !s.last_generated_to && frequency !== 'ONE_TIME';
+  if (!first) return { first, mode: saved, anchor: s && saved ? s.start_date : null, minDate: null, beforeLicence: false };
+  const minDate = licenceStartOf(s.project.licenses);
+  const mode = asked?.mode ?? saved ?? fallback;
+  const anchor =
+    mode === 'APPROVAL' ? today : mode === 'CUSTOM' ? (asked?.date ?? (saved === 'CUSTOM' ? s.start_date : today)) : null;
+  // Only a CHOSEN day is held to the licence start; the approval day is whatever day the head decides.
+  return { first, mode, anchor, minDate, beforeLicence: mode === 'CUSTOM' && !!anchor && !!minDate && anchor < minDate };
+}
+
+/** The period of the next obligation on `day`: an anchored first one is cycle 0 whenever it is made. */
+export function choiceCycle(c: CycleChoice, frequency: Frequency, dueDay: number, day: Date): Cycle {
+  if (!c.anchor) return currentCycle(day, frequency, dueDay);
+  return c.first ? anchoredCycle(c.anchor, frequency, 0) : cycleOn({ frequency, anchor: c.anchor, dueDay }, day);
+}
+
 /** The day after a cycle ends = the next cycle's start. */
 export const dayAfter = (d: Date): Date => new Date(d.getTime() + 86_400_000);
 

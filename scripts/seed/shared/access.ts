@@ -1,5 +1,5 @@
 import type { PrismaClient } from '@/generated/prisma/client';
-import { ALL_PERMISSIONS, SYSTEM_ROLES } from '@/config/permissions';
+import { ALL_PERMISSIONS, FORMER_ROLE_NAMES, SYSTEM_ROLES } from '@/config/permissions';
 
 /**
  * Permission catalog + system-role seeding — the one place dev/uat/prod agree on how
@@ -39,7 +39,8 @@ export async function seedRoles(prisma: PrismaClient): Promise<Map<string, bigin
   const roleIdBySlug = new Map<string, bigint>();
 
   for (const role of SYSTEM_ROLES) {
-    const existing = await prisma.role.findFirst({ where: { organization_id: null, name: role.name } });
+    const names = [role.name, ...(FORMER_ROLE_NAMES[role.name] ?? [])];
+    const existing = await prisma.role.findFirst({ where: { organization_id: null, name: { in: names } }, orderBy: { id: 'asc' } });
     const row = existing
       ? await prisma.role.update({
           where: { id: existing.id },

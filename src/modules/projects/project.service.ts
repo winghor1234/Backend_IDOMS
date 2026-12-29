@@ -1,7 +1,16 @@
 import type { Frequency, ProjectStatus } from '@/generated/prisma/client';
 import { SECTOR_LO } from '@/common/locale/lao-labels';
 import { fileRefs } from '@/common/files/file-ref.repository';
-import { currentCycle, dayAfter } from '@/modules/obligations/obligation.rules';
+import {
+  type CycleRule,
+  cycleModeOf,
+  cycleOn,
+  licenceExpiryOf,
+  nextCycle,
+  startsBeforeStop,
+  stopDateOf,
+  watermarkBefore,
+} from '@/modules/obligations/obligation.rules';
 import { AuditAction } from '@/generated/prisma/client';
 import { AUDIT_ENTITY, recordAudit } from '@/common/audit';
 import { BadRequestError, ConflictError, IncompleteSectionsError, NotFoundError } from '@/common/errors';
@@ -130,9 +139,29 @@ function toHistoryItem(r: HistoryRow): ProjectHistoryItem {
 const settingsOf = (raw: unknown): ScheduleSettings =>
   raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as ScheduleSettings) : {};
 
-function toScheduleView(s: ProjectDetailRow['schedules'][number] | undefined): ProjectScheduleView | null {
+type ScheduleRow = ProjectDetailRow['schedules'][number];
+
+/** How the schedule counts cycles once started (the due day does not move cycle starts). */
+const ruleOfRow = (s: ScheduleRow, frequency: Frequency = s.frequency): CycleRule => ({
+  frequency,
+  anchor: cycleModeOf(s.calc_params) && s.last_generated_to ? s.start_date : null,
+  dueDay: 1,
+});
+
+/** Where automatic cycles stop, and why: the business licence expiry or the project end, whichever is first. */
+function stopOf(s: ScheduleRow, project: Pick<ProjectDetailRow, 'end_date' | 'licenses'>): ProjectScheduleView['stop'] {
+  const licence = licenceExpiryOf(project.licenses);
+  const date = stopDateOf(s.end_date, project.end_date, licence);
+  if (!date) return null;
+  return { date: isoDate(date), reason: licence && licence.getTime() === date.getTime() ? 'LICENSE' : 'PROJECT_END' };
+}
+
+function toScheduleView(s: ScheduleRow | undefined, project: Pick<ProjectDetailRow, 'end_date' | 'licenses'>): ProjectScheduleView | null {
   if (!s) return null;
   const p = settingsOf(s.calc_params);
+  const next = s.last_generated_to ? nextCycle(ruleOfRow(s), s.last_generated_to).start : null;
+  const stop = stopOf(s, project);
+  const mode = cycleModeOf(s.calc_params);
   return {
     id: s.id,
     frequency: s.frequency,
@@ -145,7 +174,10 @@ function toScheduleView(s: ProjectDetailRow['schedules'][number] | undefined): P
     pay_method: p.pay_method ?? null,
     bank: p.bank ?? null,
     auto_generate: s.is_active,
-    next_cycle_start: s.last_generated_to ? isoDate(dayAfter(s.last_generated_to)) : null,
+    next_cycle_start: next ? isoDate(next) : null,
+    cycle_start: mode && s.last_generated_to ? { mode, date: isoDate(s.start_date) } : null,
+    stop,
+    stopped: !!next && !!stop && !startsBeforeStop(next, parseDate(stop.date)),
   };
 }
 
@@ -153,13 +185,10 @@ function toScheduleView(s: ProjectDetailRow['schedules'][number] | undefined): P
  * Resuming paused cycles continues from the CURRENT cycle: the cycles that passed while paused
  * are skipped, not billed in one burst.
  */
-function resumeFrom(
-  current: { is_active: boolean; last_generated_to: Date | null } | undefined,
-  autoGenerate: boolean | undefined,
-  frequency: Frequency,
-) {
+function resumeFrom(current: ScheduleRow | undefined, autoGenerate: boolean | undefined, frequency: Frequency) {
   if (!autoGenerate || !current || current.is_active || !current.last_generated_to) return {};
-  const skipTo = new Date(currentCycle(new Date(), frequency, 1).start.getTime() - 86_400_000);
+  const rule = ruleOfRow(current, frequency);
+  const skipTo = watermarkBefore(rule, cycleOn(rule, todayUtc()));
   return skipTo > current.last_generated_to ? { last_generated_to: skipTo } : {};
 }
 
@@ -359,7 +388,7 @@ export class ProjectService {
         ...fileMeta(d.file_id),
         created_at: d.created_at.toISOString(),
       })),
-      schedule: toScheduleView(p.schedules[0]),
+      schedule: toScheduleView(p.schedules[0], p),
       owed: (owed.get(p.id.toString()) ?? 0n).toString(),
       compliance: verdicts.get(p.id.toString()) ?? NOT_ASSESSED,
       open_complaints: complaints.length,

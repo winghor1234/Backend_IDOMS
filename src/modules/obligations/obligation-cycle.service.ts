@@ -2,7 +2,7 @@ import type { Prisma } from '@/generated/prisma/client';
 import { formatDocumentNo, nextDocumentNo } from '@/common/sequence/document-number';
 import { type PeriodService, periodService } from '@/modules/periods/period.service';
 import { type CycleSchedule, type ObligationRepository, obligationRepository } from '@/modules/obligations/obligation.repository';
-import { type Cycle, cycleAmount, cycleFrom, dayAfter, periodKeyOf } from '@/modules/obligations/obligation.rules';
+import { type Cycle, cycleAmount, nextCycle, periodKeyOf, ruleOf } from '@/modules/obligations/obligation.rules';
 
 /** Who made a cycle: the hourly generator (no actor) or a prepayment recorded by staff. */
 export interface CycleOrigin {
@@ -22,9 +22,14 @@ export class ObligationCycleService {
     private readonly periods: Pick<PeriodService, 'dueFor'> = periodService,
   ) {}
 
-  /** The cycle that begins the day after `last`; an active period of the department sets its due date. */
+  /**
+   * The cycle after the one that ended on `last`. On calendar cycles an active period of the
+   * department sets the due date; anchored cycles are due the day the next one starts.
+   */
   async after(s: CycleSchedule, last: Date): Promise<Cycle> {
-    const planned = cycleFrom(dayAfter(last), s.frequency, s.due_day ?? s.obligation_type.default_due_day);
+    const rule = ruleOf(s);
+    const planned = nextCycle(rule, last);
+    if (rule.anchor) return planned;
     const set = await this.periods.dueFor(s.organization_id, s.project.sector, s.frequency, planned.start);
     return set ? { ...planned, due: set.due } : planned;
   }
